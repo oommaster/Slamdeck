@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from slamdeck import virtualmic
 from slamdeck.audio import AudioEngine, output_devices
-from slamdeck.config import PLAY_MODES, Library, Settings, Sound
+from slamdeck.config import PLAY_MODES, UPDATE_MODES, Library, Settings, Sound
 from slamdeck.hotkeys import HotkeyManager
 from slamdeck.media import clamp_range, duration, prepare_clip
 from slamdeck.updater import current_version
@@ -303,8 +303,12 @@ class SettingsDialog(QDialog):
     def _update_tab(self, settings: Settings, on_check_updates) -> QWidget:
         tab = QWidget()
         lay = QVBoxLayout(tab)
-        self.check_updates = QCheckBox("Check for Slamdeck updates when it starts")
-        self.check_updates.setChecked(settings.check_updates)
+        self.update_mode = QComboBox()
+        for key, label in UPDATE_MODES.items():
+            self.update_mode.addItem(label, key)
+        self.update_mode.setCurrentIndex(max(self.update_mode.findData(settings.update_mode), 0))
+        mode_row = QFormLayout()
+        mode_row.addRow("When Slamdeck starts", self.update_mode)
         self.update_ytdlp = QCheckBox("Keep the YouTube downloader (yt-dlp) up to date")
         self.update_ytdlp.setToolTip("YouTube changes often; old yt-dlp versions stop working.")
         self.update_ytdlp.setChecked(settings.update_ytdlp)
@@ -314,7 +318,7 @@ class SettingsDialog(QDialog):
             check_btn = QPushButton("Check now")
             check_btn.clicked.connect(on_check_updates)
             version_row.addWidget(check_btn)
-        lay.addWidget(self.check_updates)
+        lay.addLayout(mode_row)
         lay.addWidget(self.update_ytdlp)
         lay.addLayout(version_row)
         lay.addStretch(1)
@@ -358,6 +362,6 @@ class SettingsDialog(QDialog):
         if virtualmic.available():
             s.virtual_mic_source = self.vmic_source.currentData()
         s.virtual_mic_hear = self.vmic_hear.isChecked()
-        s.check_updates = self.check_updates.isChecked()
+        s.update_mode = self.update_mode.currentData()
         s.update_ytdlp = self.update_ytdlp.isChecked()
         self.accept()

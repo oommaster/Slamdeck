@@ -73,7 +73,7 @@ class MainWindow(QMainWindow):
         self._playing_shown: set[str] = set()
 
         self._update_info: updater.UpdateInfo | None = None
-        self._manual_check = False
+        self._check_reason = "manual"  # why the running check started: ask / auto / manual
         self._updating = False
         self.update_btn = QPushButton()
         self.update_btn.setStyleSheet("font-weight: bold;")
@@ -290,8 +290,8 @@ class MainWindow(QMainWindow):
     # Results come back through bound methods of this window so they run on the UI thread.
     def _startup_updates(self) -> None:
         s = self.library.settings
-        if s.check_updates and updater.is_git_checkout():
-            self._manual_check = False
+        if s.update_mode in ("ask", "auto") and updater.is_git_checkout():
+            self._check_reason = s.update_mode
             self._start_check()
         if s.update_ytdlp and time.time() - s.last_ytdlp_update > 24 * 3600:
             worker = run_in_thread(updater.update_ytdlp, self)
@@ -300,7 +300,7 @@ class MainWindow(QMainWindow):
 
     def check_for_updates(self) -> None:
         """'Check now' in Options: always reports the result."""
-        self._manual_check = True
+        self._check_reason = "manual"
         self._start_check()
 
     def _start_check(self) -> None:
@@ -313,22 +313,28 @@ class MainWindow(QMainWindow):
         if info.behind:
             self.update_btn.setText(f"Update available ({info.behind} new)")
             self.update_btn.show()
-            if self._manual_check:
+            if self._check_reason == "auto":
+                self.install_update(ask=False)
+            else:  # "ask" at startup, or "Check now"
                 self.install_update()
         else:
             self.update_btn.hide()
-            if self._manual_check:
+            if self._check_reason == "manual":
                 QMessageBox.information(self, "Updates", "Slamdeck is up to date.")
 
     def _on_check_failed(self, msg: str) -> None:
-        if self._manual_check:
+        if self._check_reason == "manual":
             QMessageBox.warning(self, "Couldn't check for updates", msg)
         else:
             self.statusBar().showMessage(f"Update check failed: {msg}", 10000)
 
-    def install_update(self) -> None:
+    def install_update(self, ask: bool = True) -> None:
         info = self._update_info
         if info is None or not info.behind or self._updating:
+            return
+        if not ask:
+            self.statusBar().showMessage("Installing an update; Slamdeck will restart…")
+            self._run_update(info)
             return
         changes = "\n".join(f"• {c}" for c in info.commits[:15])
         if len(info.commits) > 15:
@@ -340,6 +346,9 @@ class MainWindow(QMainWindow):
         )
         if answer != QMessageBox.Yes:
             return
+        self._run_update(info)
+
+    def _run_update(self, info: updater.UpdateInfo) -> None:
         self._updating = True
         self.update_btn.setEnabled(False)
         self.update_btn.setText("Updating…")
@@ -358,7 +367,10 @@ class MainWindow(QMainWindow):
         self._updating = False
         self.update_btn.setEnabled(True)
         self.update_btn.setText("Update failed - retry")
-        QMessageBox.warning(self, "Update failed", msg)
+        if self._check_reason == "auto":
+            self.statusBar().showMessage(f"Automatic update failed: {msg}", 15000)
+        else:
+            QMessageBox.warning(self, "Update failed", msg)
 
     def _on_ytdlp_updated(self, versions) -> None:
         old, new = versions

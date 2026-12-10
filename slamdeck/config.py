@@ -17,6 +17,14 @@ PLAY_MODES = {
 }
 
 
+# What to do at startup when a new version of Slamdeck is available.
+UPDATE_MODES = {
+    "ask": "Ask me before updating",
+    "auto": "Update automatically",
+    "off": "Don't check for updates",
+}
+
+
 def data_dir() -> Path:
     """Folder holding library.json and the downloaded/imported audio files."""
     override = os.environ.get("SLAMDECK_HOME")
@@ -55,7 +63,7 @@ class Settings:
     output_device: str | None = None  # None = system default
     monitor_device: str | None = None  # optional second output (e.g. your headphones)
     stop_all_hotkey: str = ""
-    check_updates: bool = True  # look for a new Slamdeck version on startup
+    update_mode: str = "ask"  # at startup: "ask", "auto" (install and restart) or "off"
     update_ytdlp: bool = True  # upgrade yt-dlp in the background once a day
     last_ytdlp_update: float = 0.0  # unix time
     audio_buffer: str = "normal"  # small / normal / large, see audio.BUFFER_SIZES
@@ -65,10 +73,15 @@ class Settings:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Settings":
+        d = dict(d)
+        if "update_mode" not in d and d.get("check_updates") is False:  # older setting
+            d["update_mode"] = "off"
         known = {f.name for f in fields(cls)}
         s = cls(**{k: v for k, v in d.items() if k in known})
         if s.play_mode not in PLAY_MODES:
             s.play_mode = "overlap"
+        if s.update_mode not in UPDATE_MODES:
+            s.update_mode = "ask"
         return s
 
 

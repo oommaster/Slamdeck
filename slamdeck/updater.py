@@ -80,13 +80,38 @@ def check(repo: Path = REPO_DIR) -> UpdateInfo:
         _git(repo, "rev-parse", "--abbrev-ref", "@{u}")
     except UpdateError as exc:
         raise UpdateError("This branch doesn't track a remote branch.") from exc
-    behind = int(_git(repo, "rev-list", "--count", "HEAD..@{u}") or 0)
+    base = _base(repo)
+    behind = int(_git(repo, "rev-list", "--count", f"{base}..@{{u}}") or 0)
     info = UpdateInfo(behind=behind)
     if behind:
-        info.commits = _git(repo, "log", "--format=%s", "HEAD..@{u}").splitlines()
+        info.commits = _git(repo, "log", "--format=%s", f"{base}..@{{u}}").splitlines()
         changed = _git(repo, "diff", "--name-only", "HEAD", "@{u}").splitlines()
         info.deps_changed = "pyproject.toml" in changed
     return info
+
+
+def _base(repo: Path) -> str:
+    """The upstream commit this install is equivalent to.
+
+    Normally that's HEAD. If the online history was rewritten (same files, new commit
+    ids), it's the upstream commit with exactly the same files as HEAD. Anything else
+    means there are local commits, which the updater won't overwrite.
+    """
+    head = _git(repo, "rev-parse", "HEAD")
+    try:
+        _git(repo, "merge-base", "--is-ancestor", "HEAD", "@{u}")
+        return head
+    except UpdateError:
+        pass
+    tree = _git(repo, "rev-parse", "HEAD^{tree}")
+    for line in _git(repo, "log", "--format=%H %T", "@{u}").splitlines():
+        commit, commit_tree = line.split()
+        if commit_tree == tree:
+            return commit
+    raise UpdateError(
+        f"The copy in {repo} has its own commits that aren't online, so it can't be "
+        "updated automatically. Update it with git yourself."
+    )
 
 
 def read_dependencies(pyproject: Path) -> list[str]:
@@ -103,7 +128,12 @@ def apply(repo: Path = REPO_DIR, install_deps: bool = True) -> None:
             f"The files in {repo} have local changes, so the update was skipped. "
             "Commit or discard them and try again."
         )
-    _git(repo, "pull", "--ff-only", "--quiet", timeout=120)
+    _git(repo, "fetch", "--quiet", timeout=60)
+    if _base(repo) == _git(repo, "rev-parse", "HEAD"):
+        _git(repo, "merge", "--ff-only", "--quiet", "@{u}")
+    else:
+        # History was rewritten online, but the files here match an online version.
+        _git(repo, "reset", "--hard", "--quiet", "@{u}")
     if install_deps:
         deps = read_dependencies(repo / "pyproject.toml")
         if deps:

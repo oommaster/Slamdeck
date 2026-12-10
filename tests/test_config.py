@@ -29,3 +29,10 @@ def test_hotkey_owner(tmp_path):
     assert lib.find_hotkey_owner("f12") == "Stop all"
     assert lib.find_hotkey_owner("f12", ignore_id="__stop_all__") is None
     assert lib.find_hotkey_owner("") is None
+
+
+def test_update_mode_migration():
+    assert Settings.from_dict({"check_updates": False}).update_mode == "off"
+    assert Settings.from_dict({"check_updates": True}).update_mode == "ask"
+    assert Settings.from_dict({"update_mode": "auto"}).update_mode == "auto"
+    assert Settings.from_dict({"update_mode": "bogus"}).update_mode == "ask"

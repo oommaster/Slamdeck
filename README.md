@@ -12,7 +12,12 @@ A soundboard for Linux and Windows.
     - **Toggle**: stop it.
   - Master volume, maximum number of sounds at once, and a stop-all hotkey.
   - Output device, plus an optional second device ("Also play on") so you can send sounds to a virtual mic and still hear them yourself.
-- **Auto-update**: on startup Slamdeck checks GitHub for a new version. If there is one, an "Update available" button appears in the status bar, showing what changed; one click installs it and restarts. The YouTube downloader (yt-dlp) also updates itself once a day, because YouTube changes often. Both can be turned off in Options, and Options → Updates → Check now checks right away. Auto-update needs Slamdeck installed from a git clone, which is what `install.sh` does.
+- **Auto-update**: Options → Updates → "When Slamdeck starts" lets you choose:
+  - **Ask me before updating** (default): shows what's new and asks before installing.
+  - **Update automatically**: installs the update and restarts without asking.
+  - **Don't check for updates**.
+
+  "Check now" checks right away. The YouTube downloader (yt-dlp) also updates itself once a day, and has its own toggle. Auto-update needs Slamdeck installed from a git clone, which is what `install.sh` does.
 
 ## Install
 

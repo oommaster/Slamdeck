@@ -76,3 +76,32 @@ def test_read_dependencies():
     assert any(d.startswith("PySide6") for d in deps)
     assert any(d.startswith("yt-dlp") for d in deps)
     assert not any(d.startswith("pytest") for d in deps)  # dev extras are separate
+
+
+def test_rewritten_history_updates_cleanly(repos):
+    """Online history rewritten (e.g. new author email), same files: update anyway."""
+    dev, install = repos
+    commit(dev, "a.py", "x = 1\n", "Add a")
+    git(dev, "push", "-q")
+    updater.apply(install, install_deps=False)
+    # Rewrite every commit online with a different author, then add a new commit.
+    git(dev, "-c", "user.name=t", "-c", "user.email=t@t", "rebase", "-q", "--root",
+        "--exec", "git -c user.name=n -c user.email=n@n commit -q --amend --no-edit --reset-author")
+    commit(dev, "b.py", "y = 2\n", "Add b")
+    git(dev, "push", "-q", "--force")
+
+    info = updater.check(install)
+    assert info.behind == 1 and info.commits == ["Add b"]
+    updater.apply(install, install_deps=False)
+    assert (install / "b.py").exists()
+    assert updater.check(install).behind == 0
+
+
+def test_real_local_commits_are_not_overwritten(repos):
+    dev, install = repos
+    commit(install, "mine.py", "z = 3\n", "My local work")
+    commit(dev, "a.py", "x = 1\n", "Add a")
+    git(dev, "push", "-q")
+    with pytest.raises(updater.UpdateError, match="own commits"):
+        updater.check(install)
+    assert (install / "mine.py").exists()
