@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Slamdeck
+Comment=Soundboard with YouTube downloads and global hotkeys
+Exec=Slamdeck
+Icon=slamdeck
+Categories=AudioVideo;Audio;
+Terminal=false

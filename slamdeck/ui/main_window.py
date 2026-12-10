@@ -188,6 +188,7 @@ class MainWindow(QMainWindow):
         if hotkeys.error:
             self.statusBar().showMessage(f"Global hotkeys unavailable: {hotkeys.error}")
         QTimer.singleShot(1500, self._startup_updates)
+        QTimer.singleShot(800, self._offer_system_tools)
 
     # ---- library / audio -------------------------------------------------
     def _load_all(self) -> None:
@@ -953,6 +954,24 @@ class MainWindow(QMainWindow):
     def quit_app(self) -> None:
         self._quitting = True
         self.close()
+
+    def _offer_system_tools(self) -> None:
+        """Linux: offer to install the tools optional features need (once, unless asked)."""
+        from slamdeck import sysdeps
+        from slamdeck.ui.deps_dialog import DepsDialog
+
+        if self.library.settings.deps_dont_ask or not self.isVisible():
+            return
+        gone = sysdeps.missing()
+        if not gone:
+            return
+        dlg = DepsDialog(gone, self)
+        dlg.exec()
+        if dlg.dont_ask.isChecked():
+            self.library.settings.deps_dont_ask = True
+            self.library.save()
+        if dlg.installed:
+            self.apply_settings()
 
     # ---- updates --------------------------------------------------------------
     # Results come back through bound methods of this window so they run on the UI thread.

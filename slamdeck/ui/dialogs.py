@@ -532,8 +532,25 @@ class SettingsDialog(QDialog):
         lay.addWidget(self._hint("Hotkeys keep working while it's in the tray. Quit from the "
                                  "tray icon's menu. (Some Linux desktops have no tray; then "
                                  "closing quits.)"))
+        if sys.platform == "linux":
+            tools = QPushButton("Check optional system tools…")
+            tools.clicked.connect(self._check_tools)
+            row = QHBoxLayout()
+            row.addWidget(tools)
+            row.addStretch(1)
+            lay.addLayout(row)
         lay.addStretch(1)
         return tab
+
+    def _check_tools(self) -> None:
+        from slamdeck import sysdeps
+        from slamdeck.ui.deps_dialog import DepsDialog
+
+        gone = sysdeps.missing()
+        if not gone:
+            QMessageBox.information(self, "System tools", "Everything is installed.")
+            return
+        DepsDialog(gone, self).exec()
 
     def _remote_tab(self, settings: Settings) -> QWidget:
         from slamdeck import midi

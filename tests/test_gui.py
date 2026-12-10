@@ -61,6 +61,7 @@ def test_main_window_features(tmp_path, monkeypatch):
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
             w.writeframes((np.sin(np.arange(24000) / 10) * 8000 * (i + 1) / 3).astype(np.int16).tobytes())
         lib.sounds.append(Sound(name=name, file=p.name))
+    lib.settings.deps_dont_ask = True  # no startup pop-up
     lib.save()
 
     engine, hk = FakeEngine(), HotkeyManager()
@@ -144,6 +145,9 @@ def test_main_window_features(tmp_path, monkeypatch):
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: (a[3][-1], True)))
     win.restore_backup(); assert [x.name for x in lib.sounds] == ["horn", "bruh", "wow"] and (lib.sounds_dir / "wow.wav").exists()
 
+    from slamdeck import sysdeps
+    from slamdeck.ui.deps_dialog import DepsDialog
+    x = DepsDialog(list(sysdeps.COMPONENTS), win); x.show(); app.processEvents(); x.reject()
     win.quit_app()
     win.remote.stop()
     win.deleteLater()

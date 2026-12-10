@@ -117,6 +117,7 @@ class Settings:
     midi_enabled: bool = False
     midi_port: str | None = None  # None = listen to every MIDI input
     backup_keep: int = 14  # daily library backups to keep
+    deps_dont_ask: bool = False  # Linux: stop offering to install optional system tools
 
     @classmethod
     def from_dict(cls, d: dict) -> "Settings":

@@ -1,5 +1,6 @@
-# PyInstaller build (one folder, no console window). Run from the repo root:
-#   pyinstaller packaging/slamdeck.spec
+# PyInstaller build (one folder, no console window), for Windows and Linux.
+# Run from packaging/:  pyinstaller slamdeck.spec
+# On Linux run it under a display (e.g. xvfb-run) so pynput's backends can be found.
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 datas = collect_data_files("imageio_ffmpeg")  # the bundled ffmpeg.exe
@@ -8,6 +9,9 @@ hidden = (
     collect_submodules("yt_dlp")
     + collect_submodules("pynput")
     + ["mido.backends.rtmidi", "rtmidi", "segno"]
+    # pynput picks its backend at runtime; name them in case importing it failed above.
+    + ["pynput.keyboard._win32", "pynput.mouse._win32", "pynput.keyboard._xorg",
+       "pynput.mouse._xorg", "pynput._util.xorg", "pynput._util.win32"]
 )
 
 a = Analysis(

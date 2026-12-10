@@ -44,7 +44,9 @@ A soundboard for Linux and Windows.
 
 **Windows:** download `Slamdeck-…-setup.exe` from the [latest release](https://github.com/oommaster/Slamdeck/releases/latest) and run it. No admin rights are needed. The installer isn't code-signed, so if Windows SmartScreen warns you, click "More info" → "Run anyway". Updates install themselves.
 
-**Linux, quick way:**
+**Linux, easiest:** download `Slamdeck-…-x86_64.AppImage` from the [latest release](https://github.com/oommaster/Slamdeck/releases/latest), then run `chmod +x Slamdeck-*.AppImage` and start it. On first run it offers to install the optional system tools it's missing (for the virtual mic and text to speech). It updates itself. Global hotkeys need an X11 session, or XWayland.
+
+**Linux, from source:**
 
 ```bash
 gh repo clone oommaster/Slamdeck
@@ -96,7 +98,7 @@ Go to Options → Playback → **Audio buffer** and choose **Large**. Options al
 
 `tests/test_gui.py` opens the real windows offscreen; it skips itself where Qt can't draw.
 
-Windows installer: `.github/workflows/windows.yml` builds it with PyInstaller (`packaging/slamdeck.spec`) and Inno Setup (`packaging/slamdeck.iss`). To release, bump `__version__` in `slamdeck/__init__.py` and `pyproject.toml`, edit `packaging/RELEASE_NOTES.md`, then push a tag such as `v0.2.0`. The installed apps see the release and update.
+Release builds: `.github/workflows/release.yml` builds the Windows installer (PyInstaller `packaging/slamdeck.spec` plus Inno Setup `packaging/slamdeck.iss`) and the Linux AppImage (the same spec plus `packaging/linux/`). To release, bump `__version__` in `slamdeck/__init__.py` and `pyproject.toml`, edit `packaging/RELEASE_NOTES.md`, then push a tag such as `v0.2.0`. The installed apps see the release and update.
 
 ```bash
 pip install -e .[dev]
@@ -122,11 +124,11 @@ Layout:
 | `slamdeck/tts.py` | text to speech (espeak-ng / Windows voices) |
 | `slamdeck/midi.py` | MIDI triggers and learn mode |
 | `slamdeck/remote.py` | the phone remote (small web server, key-protected) |
-| `slamdeck/updater.py` | self-update (git pull, or GitHub Releases for the installer) and yt-dlp updates |
+| `slamdeck/sysdeps.py` | finds missing Linux system tools and installs them |
+| `slamdeck/updater.py` | self-update (git pull, or GitHub Releases for the installer and AppImage) and yt-dlp updates |
 | `slamdeck/tasks.py` | helpers for running work on background threads |
 | `slamdeck/ui/` | main window, dialogs, waveform and hotkey widgets |
 
 ## Ideas / TODO
 
-- Packaged Linux build (AppImage)
 - Wayland global shortcuts through the XDG GlobalShortcuts portal

@@ -120,3 +120,25 @@ def test_release_update():
     assert release_update(dict(rel, prerelease=True), "0.2.0").behind == 0
     bad = dict(rel, assets=[{"name": "x-setup.exe", "browser_download_url": "https://evil.example/x-setup.exe"}])
     assert release_update(bad, "0.2.0").behind == 0  # only installers from this repo
+
+
+def test_release_update_picks_appimage(tmp_path):
+    from slamdeck.updater import APPIMAGE_SUFFIX, UpdateError, release_update, replace_appimage
+
+    base = "https://github.com/oommaster/Slamdeck/releases/download/v0.3.0/"
+    rel = {"tag_name": "v0.3.0", "assets": [
+        {"name": "Slamdeck-0.3.0-setup.exe", "browser_download_url": base + "Slamdeck-0.3.0-setup.exe"},
+        {"name": "Slamdeck-0.3.0-x86_64.AppImage", "browser_download_url": base + "Slamdeck-0.3.0-x86_64.AppImage"}]}
+    assert release_update(rel, "0.2.0", APPIMAGE_SUFFIX).installer_url.endswith(".AppImage")
+    assert release_update(rel, "0.2.0").installer_url.endswith("setup.exe")
+
+    target, new = tmp_path / "Slamdeck.AppImage", tmp_path / "Slamdeck.AppImage.new"
+    target.write_bytes(b"old")
+    new.write_bytes(b"x" * 10)
+    import pytest
+    with pytest.raises(UpdateError):
+        replace_appimage(new, target)  # too small: refused, old one kept
+    assert target.read_bytes() == b"old" and not new.exists()
+    new.write_bytes(b"x" * 2_000_000)
+    replace_appimage(new, target)
+    assert target.stat().st_size == 2_000_000 and target.stat().st_mode & 0o111

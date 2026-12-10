@@ -1,0 +1,4 @@
+#!/bin/sh
+# AppImage entry point: start the bundled Slamdeck.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/lib/slamdeck/Slamdeck" "$@"

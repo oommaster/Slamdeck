@@ -24,9 +24,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_DIR = Path(__file__).resolve().parent.parent
-FROZEN = bool(getattr(sys, "frozen", False))  # running from the Windows installer's build
+FROZEN = bool(getattr(sys, "frozen", False))  # a packaged build (Windows installer or AppImage)
+APPIMAGE = os.environ.get("APPIMAGE", "") if sys.platform == "linux" else ""  # the running .AppImage
 RELEASES_API = "https://api.github.com/repos/oommaster/Slamdeck/releases/latest"
 INSTALLER_SUFFIX = "-setup.exe"
+APPIMAGE_SUFFIX = "-x86_64.AppImage"
+
+
+def asset_suffix(platform: str | None = None) -> str:
+    return APPIMAGE_SUFFIX if (platform or sys.platform) == "linux" else INSTALLER_SUFFIX
 _NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
@@ -83,15 +89,18 @@ def parse_version(text: str) -> tuple[int, ...]:
     return tuple(int(n) for n in nums[:3])
 
 
-def release_update(release: dict, current: str) -> UpdateInfo:
-    """UpdateInfo from GitHub's latest-release JSON (behind=0 when not newer)."""
+def release_update(release: dict, current: str, suffix: str = INSTALLER_SUFFIX) -> UpdateInfo:
+    """UpdateInfo from GitHub's latest-release JSON (behind=0 when not newer).
+
+    suffix picks the download: the Windows installer or the Linux AppImage.
+    """
     tag = release.get("tag_name", "")
     if release.get("draft") or release.get("prerelease"):
         return UpdateInfo()
     if not parse_version(tag) or parse_version(tag) <= parse_version(current):
         return UpdateInfo()
     url = next((a.get("browser_download_url", "") for a in release.get("assets", [])
-                if a.get("name", "").endswith(INSTALLER_SUFFIX)), "")
+                if a.get("name", "").endswith(suffix)), "")
     if not url.startswith("https://github.com/oommaster/Slamdeck/releases/download/"):
         return UpdateInfo()
     notes = [ln.strip("-*• ").strip() for ln in (release.get("body") or "").splitlines()]
@@ -109,25 +118,51 @@ def _check_release() -> UpdateInfo:
             release = json.loads(resp.read())
     except Exception as exc:
         raise UpdateError(f"Couldn't reach GitHub ({exc}).") from exc
-    return release_update(release, __version__)
+    return release_update(release, __version__, asset_suffix())
 
 
-def _apply_release(info: UpdateInfo) -> None:
-    """Download the installer and start it silently (it closes and restarts Slamdeck)."""
-    dest = Path(tempfile.mkdtemp(prefix="slamdeck-update-")) / f"Slamdeck{INSTALLER_SUFFIX}"
-    req = urllib.request.Request(info.installer_url, headers={"User-Agent": "Slamdeck-updater"})
+def _download(url: str, dest: Path) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "Slamdeck-updater"})
     try:
         with urllib.request.urlopen(req, timeout=300) as resp, open(dest, "wb") as out:
             while chunk := resp.read(1 << 16):
                 out.write(chunk)
     except Exception as exc:
+        dest.unlink(missing_ok=True)
         raise UpdateError(f"Couldn't download the update ({exc}).") from exc
+
+
+def replace_appimage(new_file: Path, target: Path) -> None:
+    """Swap the running AppImage for the downloaded one (Linux allows replacing it)."""
+    if new_file.stat().st_size < 1_000_000:
+        new_file.unlink(missing_ok=True)
+        raise UpdateError("The downloaded update looks broken (too small).")
+    new_file.chmod(0o755)
+    os.replace(new_file, target)
+
+
+def _apply_release(info: UpdateInfo) -> None:
+    """Windows: download the installer and run it silently (it closes and restarts
+    Slamdeck). AppImage: download next to the current file and swap it in."""
+    if APPIMAGE:
+        target = Path(APPIMAGE)
+        new = target.with_name(target.name + ".new")
+        try:
+            _download(info.installer_url, new)
+        except OSError as exc:
+            raise UpdateError(f"Can't write next to {target} ({exc}).") from exc
+        replace_appimage(new, target)
+        return
+    dest = Path(tempfile.mkdtemp(prefix="slamdeck-update-")) / f"Slamdeck{INSTALLER_SUFFIX}"
+    _download(info.installer_url, dest)
     subprocess.Popen([str(dest), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
                       "/CLOSEAPPLICATIONS"], close_fds=True)
 
 
 def can_update() -> bool:
-    return FROZEN or is_git_checkout()
+    if FROZEN:
+        return sys.platform == "win32" or bool(APPIMAGE)
+    return is_git_checkout()
 
 
 def check(repo: Path = REPO_DIR) -> UpdateInfo:
@@ -231,6 +266,9 @@ def restart() -> None:
     """Start a fresh copy of Slamdeck; the caller should then quit this one."""
     from PySide6.QtCore import QProcess
 
+    if APPIMAGE:
+        QProcess.startDetached(APPIMAGE, [])
+        return
     if FROZEN:
-        return  # the installer starts the new version itself
+        return  # the Windows installer starts the new version itself
     QProcess.startDetached(sys.executable, ["-m", "slamdeck"], str(REPO_DIR))
