@@ -24,7 +24,10 @@ jobs:
           pip install . mido python-rtmidi pyinstaller pytest
 
       - name: Test
-        run: python -m pytest -q
+        run: |
+          python -X faulthandler -m pytest -q -p no:cacheprovider
+          "pytest exit code: $LASTEXITCODE"
+          exit $LASTEXITCODE
 
       - name: Version
         id: version

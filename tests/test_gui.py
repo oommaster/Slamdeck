@@ -145,3 +145,6 @@ def test_main_window_features(tmp_path, monkeypatch):
     win.restore_backup(); assert [x.name for x in lib.sounds] == ["horn", "bruh", "wow"] and (lib.sounds_dir / "wow.wav").exists()
 
     win.quit_app()
+    win.remote.stop()
+    win.deleteLater()
+    app.processEvents()
