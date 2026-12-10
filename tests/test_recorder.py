@@ -5,6 +5,7 @@ import time
 import wave
 
 import numpy as np
+import pytest
 
 from slamdeck.media import SAMPLE_RATE, decode
 from slamdeck.recorder import Recorder, Source, write_wav
@@ -23,6 +24,7 @@ def test_write_wav_roundtrip(tmp_path):
     assert np.allclose(back, data, atol=1e-3)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="parec is Linux-only")
 def test_parec_backend_with_fake_parec(tmp_path, monkeypatch):
     """A stand-in 'parec' that streams 0.25-valued float32 stereo until killed."""
     fake = tmp_path / "parec"
