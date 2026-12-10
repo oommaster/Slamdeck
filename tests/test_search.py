@@ -21,3 +21,16 @@ def test_format_views():
     assert format_views(131926) == "131.9K views"
     assert format_views(999) == "999 views"
     assert format_views(None) == ""
+
+
+def test_thumbnail_url():
+    from slamdeck.downloader import thumbnail_url
+
+    assert thumbnail_url("abc123") == "https://i.ytimg.com/vi/abc123/mqdefault.jpg"
+
+
+def test_thumbnails_off_by_default():
+    from slamdeck.config import Settings
+
+    assert Settings().show_thumbnails is False
+    assert Settings.from_dict({}).show_thumbnails is False

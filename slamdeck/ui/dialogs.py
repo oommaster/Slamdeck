@@ -229,6 +229,7 @@ class SettingsDialog(QDialog):
         tabs = QTabWidget()
         tabs.addTab(playback, "Playback")
         tabs.addTab(self._mic_tab(settings), "Microphone")
+        tabs.addTab(self._youtube_tab(settings), "YouTube")
         tabs.addTab(self._update_tab(settings, on_check_updates), "Updates")
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -300,6 +301,17 @@ class SettingsDialog(QDialog):
         self.vmic.toggled.connect(self._sync_enabled)
         return tab
 
+    def _youtube_tab(self, settings: Settings) -> QWidget:
+        tab = QWidget()
+        lay = QVBoxLayout(tab)
+        self.show_thumbnails = QCheckBox("Show video thumbnails in search results")
+        self.show_thumbnails.setChecked(settings.show_thumbnails)
+        lay.addWidget(self.show_thumbnails)
+        lay.addWidget(self._hint("Thumbnails are downloaded from YouTube with each search. "
+                                 "You can also switch them on and off in the search window."))
+        lay.addStretch(1)
+        return tab
+
     def _update_tab(self, settings: Settings, on_check_updates) -> QWidget:
         tab = QWidget()
         lay = QVBoxLayout(tab)
@@ -363,5 +375,6 @@ class SettingsDialog(QDialog):
             s.virtual_mic_source = self.vmic_source.currentData()
         s.virtual_mic_hear = self.vmic_hear.isChecked()
         s.update_mode = self.update_mode.currentData()
+        s.show_thumbnails = self.show_thumbnails.isChecked()
         s.update_ytdlp = self.update_ytdlp.isChecked()
         self.accept()

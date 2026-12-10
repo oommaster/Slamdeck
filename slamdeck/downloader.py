@@ -124,6 +124,8 @@ def search_videos(query: str, limit: int = 20) -> list[dict]:
         if not e or not e.get("id"):
             continue
         results.append({
+            "id": e["id"],
+            "thumbnail": thumbnail_url(e["id"]),
             "url": e.get("url") or f"https://www.youtube.com/watch?v={e['id']}",
             "title": e.get("title") or e["id"],
             "channel": e.get("channel") or e.get("uploader") or "",
@@ -155,3 +157,58 @@ class SearchWorker(QObject):
 def start_search(request: int, query: str, parent: QObject) -> tuple[QThread, SearchWorker]:
     worker = SearchWorker(request, query)
     return run_worker(worker, parent), worker
+
+
+# ---- thumbnails -----------------------------------------------------------------
+
+def thumbnail_url(video_id: str) -> str:
+    """A 320x180 thumbnail; this address works for every YouTube video."""
+    return f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+
+
+def fetch_bytes(url: str, timeout: float = 10, limit: int = 2_000_000) -> bytes:
+    import urllib.request
+
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read(limit)
+
+
+class ThumbnailWorker(QObject):
+    """Downloads a batch of thumbnails in parallel; emits each one as it arrives."""
+
+    thumb = Signal(int, int, object)  # request number, row, image bytes
+    finished = Signal()
+    failed = Signal(str)
+
+    def __init__(self, request: int, urls: list[tuple[int, str]]):
+        super().__init__()
+        self.request = request
+        self.urls = urls  # (row, url)
+        self._cancel = False
+
+    def cancel(self) -> None:
+        self._cancel = True
+
+    def run(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futures = {pool.submit(fetch_bytes, url): row for row, url in self.urls}
+            for fut in as_completed(futures):
+                if self._cancel:
+                    for f in futures:
+                        f.cancel()
+                    break
+                try:
+                    data = fut.result()
+                except Exception:
+                    continue  # a missing thumbnail just stays blank
+                self.thumb.emit(self.request, futures[fut], data)
+        self.finished.emit()
+
+
+def start_thumbnails(request: int, urls: list[tuple[int, str]], parent: QObject) -> ThumbnailWorker:
+    worker = ThumbnailWorker(request, urls)
+    run_worker(worker, parent)
+    return worker

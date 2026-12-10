@@ -70,6 +70,7 @@ class Settings:
     virtual_mic: bool = False  # Linux: create "Slamdeck-Microphone"
     virtual_mic_source: str | None = "default"  # real mic mixed in: name, "default" or None
     virtual_mic_hear: bool = True  # also play the sounds on your headphones
+    show_thumbnails: bool = False  # video thumbnails in YouTube search results
 
     @classmethod
     def from_dict(cls, d: dict) -> "Settings":

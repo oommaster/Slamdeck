@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+    QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
     QMessageBox, QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
 )
 
 from slamdeck.config import Library
 from slamdeck.downloader import (
     LONG_VIDEO_SECONDS, format_duration, format_views, looks_like_url, start_download,
-    start_search,
+    start_search, start_thumbnails,
 )
+
+THUMB_SIZE = QSize(96, 54)  # 16:9
+_thumb_cache: dict[str, QIcon] = {}  # video id -> icon, kept while Slamdeck runs
 
 
 class YouTubeDialog(QDialog):
@@ -29,11 +32,14 @@ class YouTubeDialog(QDialog):
         self._dl_worker = None
         # Threads belong to the main window so closing this dialog mid-task is safe.
         self._owner = parent or self
+        self._thumb_worker = None
 
         self.query = QLineEdit()
         self.query.setPlaceholderText("Search YouTube, or paste a video link")
         self.query.setClearButtonEnabled(True)
         self.search_btn = QPushButton("Search")
+        self.thumbs_box = QCheckBox("Thumbnails")
+        self.thumbs_box.setChecked(library.settings.show_thumbnails)
 
         self.results = QTreeWidget()
         self.results.setHeaderLabels(["Title", "Channel", "Length", "Views"])
@@ -41,6 +47,7 @@ class YouTubeDialog(QDialog):
         self.results.setAlternatingRowColors(True)
         self.results.setSelectionMode(QAbstractItemView.SingleSelection)
         self.results.setContextMenuPolicy(Qt.CustomContextMenu)
+        self._plain_icon_size = self.results.iconSize()
         header = self.results.header()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         for col in (1, 2, 3):
@@ -59,6 +66,7 @@ class YouTubeDialog(QDialog):
         top = QHBoxLayout()
         top.addWidget(self.query, 1)
         top.addWidget(self.search_btn)
+        top.addWidget(self.thumbs_box)
         bottom = QHBoxLayout()
         bottom.addWidget(self.status, 1)
         bottom.addWidget(self.progress)
@@ -76,6 +84,7 @@ class YouTubeDialog(QDialog):
         self.results.customContextMenuRequested.connect(self._context_menu)
         self.download_btn.clicked.connect(self._download_selected)
         self.close_btn.clicked.connect(self.reject)
+        self.thumbs_box.toggled.connect(self._toggle_thumbnails)
 
         # Enter in the search box searches; it must not trigger a default button.
         for btn in (self.search_btn, self.close_btn, self.download_btn):
@@ -101,6 +110,7 @@ class YouTubeDialog(QDialog):
         if request != self._request:
             return
         self.search_btn.setEnabled(True)
+        self._stop_thumbnails()
         self.results.clear()
         for r in results:
             item = QTreeWidgetItem([
@@ -118,9 +128,60 @@ class YouTubeDialog(QDialog):
             self.results.addTopLevelItem(item)
         self.status.setText(f"{len(results)} results. Double-click one to download it."
                             if results else "No results.")
+        self._load_thumbnails()
         if results:
             self.results.setFocus()
             self.results.setCurrentItem(self.results.topLevelItem(0))
+
+    # ---- thumbnails -----------------------------------------------------------
+    def _toggle_thumbnails(self, on: bool) -> None:
+        self.library.settings.show_thumbnails = on
+        self.library.save()
+        if on:
+            self._load_thumbnails()
+        else:
+            self._stop_thumbnails()
+            for i in range(self.results.topLevelItemCount()):
+                self.results.topLevelItem(i).setIcon(0, QIcon())
+            self.results.setIconSize(self._plain_icon_size)
+
+    def _load_thumbnails(self) -> None:
+        if not self.library.settings.show_thumbnails:
+            return
+        self.results.setIconSize(THUMB_SIZE)
+        missing = []
+        for i in range(self.results.topLevelItemCount()):
+            item = self.results.topLevelItem(i)
+            r = item.data(0, Qt.UserRole)
+            icon = _thumb_cache.get(r.get("id", ""))
+            if icon is not None:
+                item.setIcon(0, icon)
+            elif r.get("thumbnail"):
+                missing.append((i, r["thumbnail"]))
+        if missing:
+            self._thumb_worker = start_thumbnails(self._request, missing, self._owner)
+            self._thumb_worker.thumb.connect(self._on_thumbnail)
+
+    def _stop_thumbnails(self) -> None:
+        if self._thumb_worker is not None:
+            self._thumb_worker.cancel()
+            self._thumb_worker = None
+
+    def _on_thumbnail(self, request: int, row: int, data) -> None:
+        if request != self._request or not self.library.settings.show_thumbnails:
+            return
+        item = self.results.topLevelItem(row)
+        pix = QPixmap()
+        if item is None or not pix.loadFromData(data):
+            return
+        pix = pix.scaled(THUMB_SIZE, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        icon = QIcon(pix)
+        _thumb_cache[item.data(0, Qt.UserRole).get("id", "")] = icon
+        item.setIcon(0, icon)
+
+    def done(self, result: int) -> None:
+        self._stop_thumbnails()
+        super().done(result)
 
     def _on_search_failed(self, request: int, msg: str) -> None:
         if request != self._request:
