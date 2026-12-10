@@ -15,6 +15,7 @@ def run(argv: list[str]) -> int:
 
     app = QApplication(argv)
     app.setApplicationName("Slamdeck")
+    app.setQuitOnLastWindowClosed(False)  # the window may live on in the tray
 
     library = Library.load()
     engine = AudioEngine()

@@ -1,4 +1,4 @@
-"""Dialogs: edit a sound (name, trim, volume, hotkey) and the options menu."""
+"""Dialogs: edit a sound (trim, effects, volume, hotkey...) and the options menu."""
 
 from __future__ import annotations
 
@@ -11,9 +11,10 @@ from PySide6.QtWidgets import (
     QRadioButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from slamdeck import effects as fx
 from slamdeck import virtualmic
-from slamdeck.audio import AudioEngine, output_devices
-from slamdeck.config import PLAY_MODES, UPDATE_MODES, Library, Settings, Sound
+from slamdeck.audio import AudioEngine, input_devices, output_devices
+from slamdeck.config import APP_HOTKEYS, PLAY_MODES, UPDATE_MODES, Library, Settings, Sound
 from slamdeck.hotkeys import HotkeyManager
 from slamdeck.media import clamp_range, duration, prepare_clip
 from slamdeck.updater import current_version
@@ -29,7 +30,7 @@ class SoundDialog(QDialog):
                  hotkeys: HotkeyManager, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Edit sound - {sound.name}")
-        self.resize(720, 380)
+        self.resize(900, 560)
         self.sound = sound
         self.data = data
         self.library = library
@@ -57,6 +58,16 @@ class SoundDialog(QDialog):
         self.reset_btn = QPushButton("Reset trim")
         self.volume = VolumeControl(sound.volume)
         self.hotkey = HotkeyEdit(hotkeys, sound.hotkey)
+        self.loop = QCheckBox("Loop until stopped (trigger it again to stop)")
+        self.loop.setChecked(sound.loop)
+        self.fade_in = self._seconds_spin(sound.fade_in)
+        self.fade_out = self._seconds_spin(sound.fade_out)
+        fades = QHBoxLayout()
+        fades.addWidget(QLabel("In"))
+        fades.addWidget(self.fade_in)
+        fades.addWidget(QLabel("Out"))
+        fades.addWidget(self.fade_out)
+        fades.addStretch(1)
 
         trim_row = QHBoxLayout()
         trim_row.addWidget(QLabel("Start"))
@@ -72,6 +83,8 @@ class SoundDialog(QDialog):
         form.addRow("Name", self.name_edit)
         form.addRow("Volume", self.volume)
         form.addRow("Hotkey", self.hotkey)
+        form.addRow("Fade", fades)
+        form.addRow("", self.loop)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save)
@@ -81,7 +94,10 @@ class SoundDialog(QDialog):
         lay.addWidget(QLabel("Drag the green (start) and red (end) markers to trim."))
         lay.addWidget(self.wave, 1)
         lay.addLayout(trim_row)
-        lay.addLayout(form)
+        bottom = QHBoxLayout()
+        bottom.addLayout(form, 3)
+        bottom.addWidget(self._effects_box(sound.effects), 2)
+        lay.addLayout(bottom)
         lay.addWidget(buttons)
 
         self.wave.rangeChanged.connect(self._from_wave)
@@ -94,6 +110,55 @@ class SoundDialog(QDialog):
         self._timer.timeout.connect(self._tick)
         self._timer.start(30)
         self._update_labels()
+
+    @staticmethod
+    def _seconds_spin(value: float) -> QDoubleSpinBox:
+        spin = QDoubleSpinBox()
+        spin.setRange(0.0, 30.0)
+        spin.setDecimals(2)
+        spin.setSingleStep(0.1)
+        spin.setSuffix(" s")
+        spin.setValue(value)
+        return spin
+
+    def _effects_box(self, current: dict) -> QGroupBox:
+        box = QGroupBox("Effects")
+        form = QFormLayout(box)
+        self.fx_inputs: dict[str, object] = {}
+        current = fx.clean(current)
+        for spec in fx.SPECS:
+            if spec.maximum == 1 and spec.step == 1:  # on/off effect
+                w = QCheckBox()
+                w.setChecked(bool(current.get(spec.key, spec.default)))
+            else:
+                w = QDoubleSpinBox()
+                w.setRange(spec.minimum, spec.maximum)
+                w.setSingleStep(spec.step)
+                w.setDecimals(1 if spec.step < 1 else 0)
+                w.setSuffix(spec.suffix)
+                w.setValue(current.get(spec.key, spec.default))
+            w.setToolTip(spec.tip)
+            self.fx_inputs[spec.key] = w
+            form.addRow(spec.label, w)
+        reset = QPushButton("Reset effects")
+        reset.clicked.connect(self._reset_effects)
+        form.addRow(reset)
+        form.addRow(QLabel("<small>Preview to hear them. Over 100% volume adds clipping too.</small>"))
+        return box
+
+    def _reset_effects(self) -> None:
+        for spec in fx.SPECS:
+            w = self.fx_inputs[spec.key]
+            if isinstance(w, QCheckBox):
+                w.setChecked(bool(spec.default))
+            else:
+                w.setValue(spec.default)
+
+    def effect_values(self) -> dict:
+        values = {}
+        for key, w in self.fx_inputs.items():
+            values[key] = (1.0 if w.isChecked() else 0.0) if isinstance(w, QCheckBox) else w.value()
+        return fx.clean(values)
 
     def _set_range(self, start: float, end: float) -> None:
         for spin, v in ((self.start_spin, start), (self.end_spin, end)):
@@ -122,11 +187,24 @@ class SoundDialog(QDialog):
         if PREVIEW_KEY in self.engine.playing_keys():
             self.engine.stop(PREVIEW_KEY)
             return
-        clip = prepare_clip(self.data, self.start_spin.value(), self.end_spin.value())
+        start, end = self.start_spin.value(), self.end_spin.value()
+        try:
+            clip = prepare_clip(self.data, start, end, self.fade_in.value(),
+                                self.fade_out.value(), self.effect_values())
+        except Exception as exc:
+            QMessageBox.warning(self, "Effects failed", str(exc))
+            return
+        # Map playback position back onto the waveform when effects change the length.
+        self._preview_scale = (end - start) / max(duration(clip), 1e-6)
         self.engine.play(PREVIEW_KEY, clip, self.volume.gain(), "restart")
 
     def _tick(self) -> None:
         pos = self.engine.position(PREVIEW_KEY)
+        reversed_ = self.effect_values().get("reverse")
+        if pos is not None:
+            pos *= getattr(self, "_preview_scale", 1.0)
+            if reversed_:
+                pos = (self.end_spin.value() - self.start_spin.value()) - pos
         self.wave.set_playhead(pos)
         self.preview_btn.setText("■ Stop" if pos is not None else "▶ Preview")
 
@@ -143,6 +221,10 @@ class SoundDialog(QDialog):
         s.end = None if end >= duration(self.data) - 0.001 else end
         s.volume = self.volume.gain()
         s.hotkey = combo
+        s.loop = self.loop.isChecked()
+        s.fade_in = round(self.fade_in.value(), 2)
+        s.fade_out = round(self.fade_out.value(), 2)
+        s.effects = self.effect_values()
         self.accept()
 
     def done(self, result: int) -> None:
@@ -185,7 +267,7 @@ class SettingsDialog(QDialog):
         devices = output_devices()
         self.output = self._device_combo(devices, settings.output_device, "System default")
         self.monitor = self._device_combo(devices, settings.monitor_device, "None")
-        self.stop_all = HotkeyEdit(hotkeys, settings.stop_all_hotkey)
+        self.hotkeys = hotkeys
 
         form = QFormLayout()
         form.addRow("Max sounds at once", self.max_voices)
@@ -193,7 +275,6 @@ class SettingsDialog(QDialog):
         form.addRow("Audio buffer", self.buffer)
         form.addRow("Output device", self.output)
         form.addRow("Also play on", self.monitor)
-        form.addRow("Stop-all hotkey", self.stop_all)
         dropouts = getattr(getattr(parent, "engine", None), "underruns", 0)
         if dropouts:
             note = QLabel(f"{dropouts} audio dropouts since the last change. If you hear "
@@ -210,8 +291,9 @@ class SettingsDialog(QDialog):
 
         tabs = QTabWidget()
         tabs.addTab(playback, "Playback")
+        tabs.addTab(self._hotkeys_tab(settings), "Hotkeys")
         tabs.addTab(self._mic_tab(settings), "Microphone")
-        tabs.addTab(self._youtube_tab(settings), "YouTube")
+        tabs.addTab(self._youtube_tab(settings), "General")
         tabs.addTab(self._update_tab(settings, on_check_updates), "Updates")
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -230,6 +312,24 @@ class SettingsDialog(QDialog):
         label.setStyleSheet("color: gray;")
         return label
 
+    def _hotkeys_tab(self, settings: Settings) -> QWidget:
+        tab = QWidget()
+        form = QFormLayout(tab)
+        self.app_hotkeys: dict[str, HotkeyEdit] = {}
+        for bid, (attr, label) in APP_HOTKEYS.items():
+            edit = HotkeyEdit(self.hotkeys, getattr(settings, attr))
+            self.app_hotkeys[bid] = edit
+            form.addRow(label, edit)
+        self.fade_seconds = QDoubleSpinBox()
+        self.fade_seconds.setRange(0.1, 30.0)
+        self.fade_seconds.setSingleStep(0.5)
+        self.fade_seconds.setSuffix(" s")
+        self.fade_seconds.setValue(settings.fade_seconds)
+        form.addRow("Fade-out length", self.fade_seconds)
+        form.addRow(self._hint("These work anywhere, like sound hotkeys. Each sound's own "
+                               "hotkey is set in its Edit window."))
+        return tab
+
     def _mic_tab(self, settings: Settings) -> QWidget:
         tab = QWidget()
         lay = QVBoxLayout(tab)
@@ -244,11 +344,10 @@ class SettingsDialog(QDialog):
             self.vmic.setEnabled(False)
             if sys.platform == "win32":
                 lay.addWidget(self._hint(
-                    "On Windows, install a virtual cable (e.g. VB-Audio Cable). Set Output "
-                    "device to “CABLE Input” and Also play on to your headphones, then pick "
-                    "“CABLE Output” as your mic in Discord.<br><br>To mix your real mic in: "
-                    "Sound settings → More sound settings → Recording → your mic → Properties → "
-                    "Listen → tick “Listen to this device” and choose “CABLE Input”."))
+                    "On Windows: install a virtual cable (e.g. VB-Audio Cable). On the Playback "
+                    "tab set Output device to “CABLE Input” and Also play on to your "
+                    "headphones. Pick your mic below under “Mix my mic into the output”. "
+                    "In Discord choose “CABLE Output” as your input device."))
             else:
                 lay.addWidget(self._hint("Needs pactl (PipeWire or PulseAudio): "
                                          "sudo apt install pulseaudio-utils"))
@@ -279,6 +378,32 @@ class SettingsDialog(QDialog):
                 "but not your own voice.<br><br>Turn off noise suppression in Discord "
                 "(Krisp), or it may filter out the sounds. While this is on, the Output "
                 "device settings on the Playback tab are not used."))
+        # Mix a mic into the output in Slamdeck itself (any OS; Windows needs this).
+        self.passthrough = self._device_combo(input_devices(), settings.mic_passthrough_device,
+                                              "Off")
+        pass_form = QFormLayout()
+        pass_form.addRow("Mix my mic into the output", self.passthrough)
+        lay.addLayout(pass_form)
+        lay.addWidget(self._hint("Sends your mic to the Output device along with the sounds "
+                                 "(not to “Also play on”, so you don't hear yourself). Not "
+                                 "needed with the virtual microphone above."))
+
+        ptt_box = QGroupBox("Push-to-talk")
+        ptt_lay = QFormLayout(ptt_box)
+        self.ptt_enabled = QCheckBox("Hold my push-to-talk key while a sound plays")
+        self.ptt_enabled.setChecked(settings.ptt_enabled)
+        self.ptt_key = HotkeyEdit(self.hotkeys, settings.ptt_key)
+        self.ptt_delay = QDoubleSpinBox()
+        self.ptt_delay.setRange(0.0, 5.0)
+        self.ptt_delay.setSingleStep(0.1)
+        self.ptt_delay.setSuffix(" s")
+        self.ptt_delay.setValue(settings.ptt_release_delay)
+        ptt_lay.addRow(self.ptt_enabled)
+        ptt_lay.addRow("Push-to-talk key", self.ptt_key)
+        ptt_lay.addRow("Keep holding after", self.ptt_delay)
+        ptt_lay.addRow(self._hint("Use the same key as Discord's push-to-talk so the sounds "
+                                  "get through while you aren't holding it."))
+        lay.addWidget(ptt_box)
         lay.addStretch(1)
         self.vmic.toggled.connect(self._sync_enabled)
         return tab
@@ -291,6 +416,12 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.show_thumbnails)
         lay.addWidget(self._hint("Thumbnails are downloaded from YouTube with each search. "
                                  "You can also switch them on and off in the search window."))
+        self.close_to_tray = QCheckBox("Closing the window keeps Slamdeck running in the tray")
+        self.close_to_tray.setChecked(settings.close_to_tray)
+        lay.addWidget(self.close_to_tray)
+        lay.addWidget(self._hint("Hotkeys keep working while it's in the tray. Quit from the "
+                                 "tray icon's menu. (Some Linux desktops have no tray; then "
+                                 "closing quits.)"))
         lay.addStretch(1)
         return tab
 
@@ -324,6 +455,7 @@ class SettingsDialog(QDialog):
         self.vmic_hear.setEnabled(on)
         self.output.setEnabled(not on)
         self.monitor.setEnabled(not on)
+        self.passthrough.setEnabled(not on)
 
     @staticmethod
     def _device_combo(devices: list[str], current: str | None, none_label: str) -> QComboBox:
@@ -338,19 +470,40 @@ class SettingsDialog(QDialog):
         return box
 
     def _save(self) -> None:
-        combo = self.stop_all.combo
-        owner = self.library.find_hotkey_owner(combo, ignore_id="__stop_all__")
-        if owner:
-            QMessageBox.warning(self, "Hotkey in use", f"That hotkey is already used by '{owner}'.")
+        # App hotkeys: no clashes with sounds or with each other.
+        chosen: dict[str, str] = {}
+        for bid, edit in self.app_hotkeys.items():
+            combo, label = edit.combo, APP_HOTKEYS[bid][1]
+            if not combo:
+                continue
+            owner = next((l for c, l in chosen.items() if c == combo), None)
+            if owner is None:
+                owner = next((x.name for x in self.library.sounds if x.hotkey == combo), None)
+            if owner:
+                QMessageBox.warning(self, "Hotkey in use",
+                                    f"The {label} hotkey is already used by '{owner}'.")
+                return
+            chosen[combo] = label
+        ptt = self.ptt_key.combo
+        if self.ptt_enabled.isChecked() and ptt and self.library.find_hotkey_owner(ptt):
+            QMessageBox.warning(self, "Hotkey in use", "The push-to-talk key is also a Slamdeck "
+                                "hotkey; pick a different one.")
             return
         s = self.settings
+        for bid, edit in self.app_hotkeys.items():
+            setattr(s, APP_HOTKEYS[bid][0], edit.combo)
+        s.fade_seconds = self.fade_seconds.value()
+        s.ptt_enabled = self.ptt_enabled.isChecked()
+        s.ptt_key = ptt
+        s.ptt_release_delay = self.ptt_delay.value()
+        s.mic_passthrough_device = self.passthrough.currentData()
+        s.close_to_tray = self.close_to_tray.isChecked()
         checked = self.mode_group.checkedButton()
         s.play_mode = checked.property("mode") if checked else "overlap"
         s.max_voices = self.max_voices.value()
         s.master_volume = self.master.gain()
         s.output_device = self.output.currentData()
         s.monitor_device = self.monitor.currentData()
-        s.stop_all_hotkey = combo
         s.audio_buffer = self.buffer.currentData()
         s.virtual_mic = self.vmic.isChecked()
         if virtualmic.available():

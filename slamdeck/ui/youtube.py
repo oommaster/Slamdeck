@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
@@ -20,7 +20,7 @@ _thumb_cache: dict[str, QIcon] = {}  # video id -> icon, kept while Slamdeck run
 
 
 class YouTubeDialog(QDialog):
-    def __init__(self, library: Library, parent=None):
+    def __init__(self, library: Library, parent=None, initial_query: str = ""):
         super().__init__(parent)
         self.setWindowTitle("Search YouTube")
         self.resize(820, 520)
@@ -89,6 +89,9 @@ class YouTubeDialog(QDialog):
         # Enter in the search box searches; it must not trigger a default button.
         for btn in (self.search_btn, self.close_btn, self.download_btn):
             btn.setAutoDefault(False)
+        if initial_query:  # e.g. a link dropped on the main window
+            self.query.setText(initial_query)
+            QTimer.singleShot(0, self._go)
 
     # ---- search -------------------------------------------------------------
     def _go(self) -> None:

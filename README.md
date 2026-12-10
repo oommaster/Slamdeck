@@ -6,6 +6,16 @@ A soundboard for Linux and Windows.
 - **Trimming**: drag start/end markers on the waveform and preview the result. Trimming is non-destructive, so the original file is kept and you can re-trim at any time.
 - **Global hotkeys**: bind any key or key combo (`F5`, `Ctrl+Shift+A`, `Alt+Num1`, …) to a sound. Numpad keys count as separate keys from the number row. Hotkeys work while the app is in the background.
 - **Volume boost**: each sound and the master volume go up to 5000%. Drag the slider (100% is the middle) or type an exact value in the box next to it. Over 100% clips loud sounds into distortion. Past about 1000% it mostly gets more distorted rather than louder, because digital audio has a hard ceiling.
+- **Effects (per sound)**: pitch, speed, bass boost, distortion, bitcrush, echo, reverb and reverse, set in each sound's Edit window. Preview them before saving.
+- **Pages**: organise sounds into tabs (memes, music, game…). Drag tabs to reorder them, right-click to rename or delete, and switch pages with hotkeys.
+- **Tiles**: drag tiles to reorder them. Right-click to set a colour or emoji, turn on looping, or move a sound to another page. The search box (Ctrl+F) finds sounds across all pages.
+- **Drag and drop**: drop audio files, `.slamdeck` boards or YouTube links onto the window.
+- **Loop and fades**: per-sound looping (trigger it again to stop it) and fade in/out. "Fade out" (Shift+Esc, or its own global hotkey) fades everything out instead of cutting it off.
+- **Record**: record a new clip from your mic or from desktop audio (Ctrl+R).
+- **Share boards**: Board → Export saves a page, or all pages, as one `.slamdeck` file; Board → Import adds one, safely.
+- **Push-to-talk**: Slamdeck can hold your Discord push-to-talk key while a sound plays, so sounds get through when you aren't holding it.
+- **Mic passthrough**: Slamdeck can mix your mic into its output itself. This is how you get mic and sounds together on Windows with a virtual cable.
+- **Tray**: closing the window keeps Slamdeck running in the system tray, with hotkeys still working. Quit from the tray icon.
 - **Options**:
   - What happens when a sound that is already playing is triggered again:
     - **Overlap**: start another copy on top.
@@ -55,7 +65,7 @@ ffmpeg is used from your `PATH` if it is installed. If not, the copy bundled wit
 ### Playing into a voice chat (virtual mic)
 
 - **Linux (built in):** go to Options → Microphone and tick **Create a virtual microphone**. Pick your real mic under "Mix in my mic". In Discord or your game, choose **Slamdeck-Microphone** as the input device. Others hear your voice and your sounds, and you hear the sounds but not yourself. Turn off Discord's noise suppression, or it may filter the sounds out. This needs `pactl`, which works with PipeWire or PulseAudio (`sudo apt install pulseaudio-utils`). The virtual devices are removed when Slamdeck closes.
-- **Windows:** install a virtual cable such as VB-Audio Cable. Set **Output device** to `CABLE Input` and **Also play on** to your headphones, then pick `CABLE Output` as the mic in your chat app. To mix your real mic in, go to Sound settings → Recording → your mic → Properties → Listen, tick "Listen to this device", and choose `CABLE Input`.
+- **Windows:** install a virtual cable such as VB-Audio Cable. In Options → Playback, set **Output device** to `CABLE Input` and **Also play on** to your headphones. In Options → Microphone, choose your mic under **Mix my mic into the output**. Then pick `CABLE Output` as the mic in your chat app.
 
 ### Crackling?
 
@@ -88,6 +98,9 @@ Layout:
 | `slamdeck/downloader.py` | yt-dlp search and download in background threads |
 | `slamdeck/virtualmic.py` | Linux virtual microphone (pactl null sinks and loopbacks) |
 | `slamdeck/volume.py` | the 0-5000% volume slider scale |
+| `slamdeck/effects.py` | per-sound effects (ffmpeg filters plus numpy distortion) |
+| `slamdeck/boardio.py` | `.slamdeck` board export and import |
+| `slamdeck/recorder.py` | recording from a mic or desktop audio |
 | `slamdeck/updater.py` | self-update (git pull) and yt-dlp updates |
 | `slamdeck/tasks.py` | helpers for running work on background threads |
 | `slamdeck/ui/` | main window, dialogs, waveform and hotkey widgets |
@@ -95,8 +108,4 @@ Layout:
 ## Ideas / TODO
 
 - Packaged builds (PyInstaller) for Windows and Linux
-- Pages or categories of sounds, and drag to reorder
-- Per-sound play-mode override
-- Fade in/out on trim points
-- Per-sound audio effects: distortion/bitcrush (beyond today's hard clipping above 100%), pitch shift, speed, reverb, echo, bass boost
 - Wayland global shortcuts through the XDG GlobalShortcuts portal
