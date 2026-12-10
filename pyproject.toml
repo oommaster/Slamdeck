@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "slamdeck"
+version = "0.1.0"
+description = "Cross-platform soundboard with YouTube downloads, trimming and global hotkeys"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.5",
+    "yt-dlp>=2024.1.0",
+    "sounddevice>=0.4.6",
+    "numpy>=1.24",
+    "pynput>=1.7.6",
+    "imageio-ffmpeg>=0.4.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+slamdeck = "slamdeck.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["slamdeck*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

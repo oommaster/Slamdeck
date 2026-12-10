@@ -1,0 +1,75 @@
+"""Decoding audio with ffmpeg and simple sample-level helpers (trimming, waveform peaks)."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+
+SAMPLE_RATE = 48000
+CHANNELS = 2
+
+
+def ffmpeg_exe() -> str:
+    """ffmpeg from PATH, else the copy bundled with imageio-ffmpeg."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:  # pragma: no cover - depends on install
+        raise RuntimeError(
+            "ffmpeg not found. Install ffmpeg or `pip install imageio-ffmpeg`."
+        ) from exc
+
+
+def decode(path: str | Path) -> np.ndarray:
+    """Decode any audio/video file to float32 stereo at SAMPLE_RATE, shape (frames, 2)."""
+    cmd = [
+        ffmpeg_exe(), "-v", "error", "-nostdin", "-i", str(path),
+        "-vn", "-f", "f32le", "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE), "-",
+    ]
+    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    proc = subprocess.run(cmd, capture_output=True, creationflags=flags)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.decode(errors="replace").strip() or "ffmpeg failed")
+    data = np.frombuffer(proc.stdout, dtype=np.float32)
+    usable = len(data) - len(data) % CHANNELS
+    return data[:usable].reshape(-1, CHANNELS).copy()
+
+
+def duration(data: np.ndarray) -> float:
+    return len(data) / SAMPLE_RATE
+
+
+def clamp_range(data: np.ndarray, start: float, end: float | None) -> tuple[float, float]:
+    """Clamp a trim range to the clip, so that 0 <= start <= end <= duration."""
+    total = duration(data)
+    end = total if end is None else min(max(end, 0.0), total)
+    start = min(max(start, 0.0), end)
+    return start, end
+
+
+def trim(data: np.ndarray, start: float, end: float | None) -> np.ndarray:
+    """Slice of the clip between start and end seconds (a view, not a copy)."""
+    start, end = clamp_range(data, start, end)
+    return data[int(round(start * SAMPLE_RATE)): int(round(end * SAMPLE_RATE))]
+
+
+def peaks(data: np.ndarray, buckets: int) -> np.ndarray:
+    """Max absolute amplitude per bucket, for drawing a waveform. Shape (buckets,)."""
+    if buckets <= 0 or len(data) == 0:
+        return np.zeros(max(buckets, 0), dtype=np.float32)
+    mono = np.abs(data).max(axis=1)
+    edges = np.linspace(0, len(mono), buckets + 1).astype(int)
+    out = np.zeros(buckets, dtype=np.float32)
+    for i in range(buckets):
+        a, b = edges[i], max(edges[i + 1], edges[i] + 1)
+        seg = mono[a:b]
+        out[i] = seg.max() if len(seg) else 0.0
+    return out

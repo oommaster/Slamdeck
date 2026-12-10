@@ -1,0 +1,80 @@
+# Slamdeck
+
+A soundboard for Linux and Windows.
+
+- **YouTube downloads**: paste a link and the audio is downloaded straight into your board (uses yt-dlp, so most other sites work too).
+- **Trimming**: drag start/end markers on the waveform and preview the result. Trimming is non-destructive, so the original file is kept and you can re-trim at any time.
+- **Global hotkeys**: bind any key or key combo (`F5`, `Ctrl+Shift+A`, `Alt+Num1`, …) to a sound. Hotkeys work while the app is in the background.
+- **Options**:
+  - What happens when a sound that is already playing is triggered again:
+    - **Overlap**: start another copy on top.
+    - **Restart**: play it again from the beginning.
+    - **Toggle**: stop it.
+  - Master volume, maximum number of sounds at once, and a stop-all hotkey.
+  - Output device, plus an optional second device ("Also play on") so you can send sounds to a virtual mic and still hear them yourself.
+
+## Install
+
+Requires Python 3.10+.
+
+```bash
+git clone <this repo> slamdeck && cd slamdeck
+python -m venv .venv
+# Linux:   source .venv/bin/activate
+# Windows: .venv\Scripts\activate
+pip install -e .
+slamdeck            # or: python -m slamdeck
+```
+
+ffmpeg is used from your `PATH` if it is installed. If not, the copy bundled with `imageio-ffmpeg` is used.
+
+### Linux notes
+
+- Install PortAudio for sound output: `sudo apt install libportaudio2` (Debian/Ubuntu) or `sudo pacman -S portaudio` (Arch).
+- `pynput` builds `evdev`, which may need headers: `sudo apt install python3-dev build-essential`.
+- **Global hotkeys need an X11 session** (or XWayland apps in focus). On a pure Wayland session the compositor blocks apps from reading global key presses. Log into an X11 session, or bind hotkeys through your desktop's own shortcut settings.
+
+### Playing into a voice chat (virtual mic)
+
+- **Linux (PipeWire/PulseAudio):**
+  ```bash
+  pactl load-module module-null-sink sink_name=slamdeck sink_properties=device.description=Slamdeck
+  pactl load-module module-loopback source=<your-mic> sink=slamdeck   # optional: mix your real mic in
+  ```
+  In Options, set **Output device** to `Slamdeck` and **Also play on** to your headphones. In Discord or your game, pick `Monitor of Slamdeck` as the microphone.
+- **Windows:** install a virtual cable such as VB-Audio Cable. Set **Output device** to `CABLE Input` and **Also play on** to your headphones, then select `CABLE Output` as the mic in your chat app.
+
+## Where things are stored
+
+| OS      | Folder                          |
+|---------|---------------------------------|
+| Linux   | `~/.local/share/slamdeck/`      |
+| Windows | `%APPDATA%\Slamdeck\`           |
+
+`library.json` holds your settings and sound list, and `sounds/` holds the audio files. Set `SLAMDECK_HOME` to use a different folder.
+
+## Development
+
+```bash
+pip install -e .[dev]
+pytest
+```
+
+Layout:
+
+| Module | What it does |
+|---|---|
+| `slamdeck/config.py` | settings and the sound library (JSON) |
+| `slamdeck/media.py` | ffmpeg decoding, trimming, waveform peaks |
+| `slamdeck/audio.py` | `Mixer` (voices and overlap/restart/toggle) and `AudioEngine` (output streams) |
+| `slamdeck/hotkeys.py` | global key listener, combo recording and matching |
+| `slamdeck/downloader.py` | yt-dlp download in a background thread |
+| `slamdeck/ui/` | main window, dialogs, waveform and hotkey widgets |
+
+## Ideas / TODO
+
+- Packaged builds (PyInstaller) for Windows and Linux
+- Pages or categories of sounds, and drag to reorder
+- Per-sound play-mode override
+- Fade in/out on trim points
+- Wayland global shortcuts through the XDG GlobalShortcuts portal
