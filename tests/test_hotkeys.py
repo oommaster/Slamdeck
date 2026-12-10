@@ -119,3 +119,81 @@ def test_non_x11_listener_left_alone():
         pass
 
     assert keypad_aware_listener(Other, _FakeKeyCode) is Other
+
+
+class _FakeKey:
+    ctrl, shift, alt, alt_gr, cmd, space, f5 = "CTRL", "SHIFT", "ALT", "ALTGR", "CMD", "SPACE", "F5"
+
+
+class _FakeKC:
+    @staticmethod
+    def from_char(c):
+        return ("char", c)
+
+    @staticmethod
+    def from_vk(v):
+        return ("vk", v)
+
+
+class _FakeKeyboard:
+    Key = _FakeKey
+    KeyCode = _FakeKC
+
+
+class _FakeController:
+    def __init__(self):
+        self.log = []
+
+    def press(self, k):
+        self.log.append(("down", k))
+
+    def release(self, k):
+        self.log.append(("up", k))
+
+
+def test_token_to_key():
+    from slamdeck.hotkeys import token_to_key
+
+    kb = _FakeKeyboard
+    assert token_to_key("ctrl", kb) == "CTRL"
+    assert token_to_key("v", kb) == ("char", "v")
+    assert token_to_key("plus", kb) == ("char", "+")
+    assert token_to_key("f5", kb) == "F5"
+    assert token_to_key("vk65", kb) == ("vk", 65)
+    assert token_to_key("kp_1", kb)[0] == "vk"
+    with pytest.raises(ValueError):
+        token_to_key("nonsense_key", kb)
+
+
+def test_push_to_talk_holds_and_releases_after_delay(mgr):
+    from slamdeck.hotkeys import PushToTalk
+
+    ctl = _FakeController()
+    ptt = PushToTalk(mgr, ctl, _FakeKeyboard)
+    ptt.configure("shift+v", 0.3)
+    ptt.update(True, 10.0)
+    ptt.update(True, 10.1)
+    assert ctl.log == [("down", "SHIFT"), ("down", ("char", "v"))] and ptt.held
+    ptt.update(False, 10.2)
+    assert ptt.held  # still inside the release delay
+    ptt.update(False, 10.5)
+    assert not ptt.held
+    assert ctl.log[2:] == [("up", ("char", "v")), ("up", "SHIFT")]
+
+
+def test_injected_keys_do_not_trigger_hotkeys(mgr):
+    from slamdeck.hotkeys import PushToTalk
+
+    mgr.set_bindings({"s1": "v", "s2": "b"})
+    ptt = PushToTalk(mgr, _FakeController(), _FakeKeyboard)
+    ptt.configure("v", 0)
+    ptt.update(True, 1.0)
+    mgr.press_token("v")  # the listener sees our own key press
+    assert mgr.fired == []
+    ptt.update(False, 2.0)
+    mgr.release_token("v")  # ...and its release, which is swallowed once
+    mgr.press_token("b")
+    assert mgr.fired == ["s2"]
+    mgr.release_token("b")
+    mgr.press_token("v")  # a real press later works again
+    assert mgr.fired == ["s2", "s1"]

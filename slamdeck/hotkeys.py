@@ -140,6 +140,8 @@ class HotkeyManager(QObject):
         self._pressed: set[str] = set()
         self._capturing = False
         self._capture_max: set[str] = set()
+        self._injected: set[str] = set()  # keys Slamdeck itself is holding (push-to-talk)
+        self._injected_release: set[str] = set()  # ...and just let go of
         self._lock = threading.Lock()
         self._listener = None
         self.error: str | None = None
@@ -180,9 +182,26 @@ class HotkeyManager(QObject):
             self._capturing = False
 
     # Listener callbacks (listener thread). Public so tests can drive them with tokens.
+    def ignore_injected(self, tokens, held: bool) -> None:
+        """Keys pressed by push-to-talk must not trigger or disturb hotkeys.
+
+        held=True while they're held; held=False once released, which also skips their
+        release events still on the way.
+        """
+        tokens = set(tokens)
+        with self._lock:
+            if held:
+                self._injected |= tokens
+                self._injected_release -= tokens
+            else:
+                self._injected -= tokens
+                self._injected_release |= tokens
+
     def press_token(self, tok: str) -> None:
         fire = None
         with self._lock:
+            if tok in self._injected or tok in self._injected_release:
+                return
             repeat = tok in self._pressed
             self._pressed.add(tok)
             if self._capturing:
@@ -198,6 +217,11 @@ class HotkeyManager(QObject):
     def release_token(self, tok: str) -> None:
         done = None
         with self._lock:
+            if tok in self._injected:
+                return
+            if tok in self._injected_release:
+                self._injected_release.discard(tok)
+                return
             if tok in self._pressed:
                 self._pressed.discard(tok)
             else:
@@ -220,3 +244,103 @@ class HotkeyManager(QObject):
         tok = key_token(key)
         if tok:
             self.release_token(tok)
+
+
+# ---- push-to-talk ----------------------------------------------------------------
+
+_MODIFIER_KEYS = {"ctrl": "ctrl", "alt": "alt", "altgr": "alt_gr", "shift": "shift", "cmd": "cmd"}
+
+
+def token_to_key(tok: str, keyboard=None):
+    """The pynput key to press for a token (the reverse of key_token)."""
+    if keyboard is None:
+        from pynput import keyboard
+    Key, KeyCode = keyboard.Key, keyboard.KeyCode
+    if tok in _MODIFIER_KEYS:
+        return getattr(Key, _MODIFIER_KEYS[tok])
+    if tok.startswith("kp_"):
+        table = _WIN_KEYPAD if sys.platform == "win32" else _X11_KEYPAD
+        for vk, name in table.items():
+            if name == tok:
+                return KeyCode.from_vk(vk)
+        raise ValueError(f"Can't press {tok}")
+    if tok == "plus":
+        return KeyCode.from_char("+")
+    if len(tok) == 1:
+        return KeyCode.from_char(tok)
+    if tok.startswith("vk") and tok[2:].isdigit():
+        return KeyCode.from_vk(int(tok[2:]))
+    try:
+        return getattr(Key, tok)
+    except AttributeError as exc:
+        raise ValueError(f"Can't press {tok}") from exc
+
+
+class PushToTalk:
+    """Holds a key (e.g. Discord's push-to-talk key) while any sound is playing.
+
+    Call update() regularly with whether sounds are playing; the key is released
+    `release_delay` seconds after the last sound ends.
+    """
+
+    def __init__(self, hotkeys: HotkeyManager | None = None, controller=None, keyboard=None):
+        self._hotkeys = hotkeys
+        self._controller = controller
+        self._keyboard = keyboard
+        self.combo = ""
+        self.release_delay = 0.3
+        self.held = False
+        self._last_active = 0.0
+        self.error: str | None = None
+
+    def configure(self, combo: str, release_delay: float) -> None:
+        self.release()
+        self.combo = combo
+        self.release_delay = release_delay
+
+    def _keys(self):
+        tokens = normalize_combo(split_combo(self.combo)).split("+")  # modifiers first
+        return tokens, [token_to_key(t, self._keyboard) for t in tokens]
+
+    def _ctrl(self):
+        if self._controller is None:
+            from pynput.keyboard import Controller
+
+            self._controller = Controller()
+        return self._controller
+
+    def update(self, active: bool, now: float) -> None:
+        if not self.combo:
+            return
+        if active:
+            self._last_active = now
+            if not self.held:
+                self._press()
+        elif self.held and now - self._last_active >= self.release_delay:
+            self.release()
+
+    def _press(self) -> None:
+        try:
+            tokens, keys = self._keys()
+            if self._hotkeys is not None:
+                self._hotkeys.ignore_injected(tokens, held=True)
+            for k in keys:
+                self._ctrl().press(k)
+            self.held = True
+            self.error = None
+        except Exception as exc:
+            self.error = str(exc)
+            self.combo = ""  # don't retry every tick
+
+    def release(self) -> None:
+        if not self.held:
+            return
+        self.held = False
+        try:
+            tokens, keys = self._keys()
+            for k in reversed(keys):
+                self._ctrl().release(k)
+            if self._hotkeys is not None:
+                self._hotkeys.ignore_injected(tokens, held=False)
+        except Exception as exc:
+            self.error = str(exc)

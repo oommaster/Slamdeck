@@ -76,6 +76,26 @@ def parse_sources(text: str) -> list[tuple[str, str]]:
     return result
 
 
+def parse_monitor_sources(text: str) -> list[tuple[str, str]]:
+    """(name, description) of the "what's playing" monitor of each output device."""
+    result = []
+    for block in re.split(r"^Source #\d+", text, flags=re.M)[1:]:
+        name = re.search(r"^\s*Name:\s*(.+)$", block, re.M)
+        desc = re.search(r"^\s*Description:\s*(.+)$", block, re.M)
+        monitor = re.search(r"^\s*Monitor of Sink:\s*(.+)$", block, re.M)
+        if not name:
+            continue
+        name_s = name.group(1).strip()
+        is_monitor = (monitor and monitor.group(1).strip() != "n/a") or name_s.endswith(".monitor")
+        if is_monitor and not name_s.startswith("slamdeck_"):
+            result.append((name_s, desc.group(1).strip() if desc else name_s))
+    return result
+
+
+def list_monitors() -> list[tuple[str, str]]:
+    return parse_monitor_sources(_pactl("list", "sources"))
+
+
 def _blocks(text: str, header: str) -> list[tuple[int, str]]:
     return [(int(m.group(1)), m.group(2)) for m in
             re.finditer(rf"^{header} #(\d+)(.*?)(?=^{header} #|\Z)", text, re.M | re.S)]

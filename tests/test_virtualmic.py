@@ -181,3 +181,10 @@ def test_route_own_streams_moves_only_streams_elsewhere(monkeypatch):
     assert vm.VirtualMic().route_own_streams() == 2
     # 104 already plays into slamdeck_fx (sink 9); only 102 needs moving
     assert [c for c in fake.calls if c[0] == "move-sink-input"] == [("move-sink-input", "102", "slamdeck_fx")]
+
+
+def test_parse_monitor_sources():
+    assert vm.parse_monitor_sources(SOURCES) == [
+        ("alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
+         "Monitor of Built-in Audio Analog Stereo")
+    ]
