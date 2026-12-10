@@ -9,6 +9,25 @@ from PySide6.QtCore import QObject, QThread, Signal
 from slamdeck.media import ffmpeg_exe
 
 
+# Workers have no Qt parent, so keep a Python reference until their thread ends;
+# otherwise a closed dialog could let one be garbage-collected mid-run.
+_active: set = set()
+
+
+def _run_worker(worker: QObject, parent: QObject) -> QThread:
+    thread = QThread(parent)
+    worker.moveToThread(thread)
+    thread.started.connect(worker.run)
+    worker.finished.connect(thread.quit)
+    worker.failed.connect(thread.quit)
+    pair = (thread, worker)
+    _active.add(pair)
+    thread.finished.connect(lambda: _active.discard(pair))
+    thread.finished.connect(worker.deleteLater)
+    thread.start()
+    return thread
+
+
 class _Cancelled(Exception):
     pass
 
@@ -79,12 +98,78 @@ class DownloadWorker(QObject):
 
 
 def start_download(url: str, dest: Path, parent: QObject) -> tuple[QThread, DownloadWorker]:
-    thread = QThread(parent)
     worker = DownloadWorker(url, dest)
-    worker.moveToThread(thread)
-    thread.started.connect(worker.run)
-    worker.finished.connect(thread.quit)
-    worker.failed.connect(thread.quit)
-    thread.finished.connect(worker.deleteLater)
-    thread.start()
-    return thread, worker
+    return _run_worker(worker, parent), worker
+
+
+# ---- search -------------------------------------------------------------------
+
+LONG_VIDEO_SECONDS = 20 * 60  # ask before downloading anything longer
+
+
+def looks_like_url(text: str) -> bool:
+    text = text.strip().lower()
+    return text.startswith(("http://", "https://", "www.", "youtube.com/", "youtu.be/", "m.youtube.com/"))
+
+
+def format_duration(seconds) -> str:
+    if not seconds:
+        return "live" if seconds == 0 else "?"
+    seconds = int(seconds)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def format_views(n) -> str:
+    if not n:
+        return ""
+    for div, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if n >= div:
+            return f"{n / div:.1f}".rstrip("0").rstrip(".") + suffix + " views"
+    return f"{n} views"
+
+
+def search_videos(query: str, limit: int = 20) -> list[dict]:
+    """Search YouTube. Returns dicts with url, title, channel, duration (s or None), views, live."""
+    from yt_dlp import YoutubeDL
+
+    opts = {"quiet": True, "no_warnings": True, "extract_flat": "in_playlist", "skip_download": True}
+    with YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
+    results = []
+    for e in info.get("entries") or []:
+        if not e or not e.get("id"):
+            continue
+        results.append({
+            "url": e.get("url") or f"https://www.youtube.com/watch?v={e['id']}",
+            "title": e.get("title") or e["id"],
+            "channel": e.get("channel") or e.get("uploader") or "",
+            "duration": e.get("duration"),
+            "views": e.get("view_count"),
+            "live": e.get("live_status") in ("is_live", "is_upcoming"),
+        })
+    return results
+
+
+class SearchWorker(QObject):
+    finished = Signal(int, list)  # request number, results
+    failed = Signal(int, str)
+
+    def __init__(self, request: int, query: str):
+        super().__init__()
+        self.request = request
+        self.query = query
+
+    def run(self) -> None:
+        try:
+            results = search_videos(self.query)
+        except Exception as exc:
+            self.failed.emit(self.request, str(exc).replace("ERROR: ", "", 1) or type(exc).__name__)
+        else:
+            self.finished.emit(self.request, results)
+
+
+def start_search(request: int, query: str, parent: QObject) -> tuple[QThread, SearchWorker]:
+    worker = SearchWorker(request, query)
+    return _run_worker(worker, parent), worker

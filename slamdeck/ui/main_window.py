@@ -16,7 +16,8 @@ from slamdeck.audio import AudioEngine
 from slamdeck.config import Library, Sound
 from slamdeck.hotkeys import HotkeyManager, display_combo
 from slamdeck.media import decode, trim
-from slamdeck.ui.dialogs import DownloadDialog, SettingsDialog, SoundDialog
+from slamdeck.ui.dialogs import SettingsDialog, SoundDialog
+from slamdeck.ui.youtube import YouTubeDialog
 
 STOP_ALL_ID = "__stop_all__"
 AUDIO_FILTER = "Audio/video (*.mp3 *.wav *.ogg *.opus *.flac *.m4a *.aac *.webm *.mp4 *.mkv);;All files (*)"
@@ -50,7 +51,7 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         self.addToolBar(tb)
         for text, slot, shortcut in (
-            ("Add from YouTube", self.add_from_youtube, "Ctrl+Y"),
+            ("Search YouTube", self.add_from_youtube, "Ctrl+Y"),
             ("Import file", self.import_file, "Ctrl+O"),
             ("Stop all", self.engine.stop, "Esc"),
             ("Options", self.open_options, "Ctrl+,"),
@@ -156,7 +157,7 @@ class MainWindow(QMainWindow):
             menu.addAction("Rename…", lambda: self.rename_sound(sid))
             menu.addAction("Delete", lambda: self.delete_sound(sid))
         else:
-            menu.addAction("Add from YouTube…", self.add_from_youtube)
+            menu.addAction("Search YouTube…", self.add_from_youtube)
             menu.addAction("Import file…", self.import_file)
         menu.exec(self.grid.mapToGlobal(pos))
 
@@ -175,7 +176,7 @@ class MainWindow(QMainWindow):
         self.edit_sound(sound.id)
 
     def add_from_youtube(self) -> None:
-        dlg = DownloadDialog(self.library, self)
+        dlg = YouTubeDialog(self.library, self)
         if dlg.exec() and dlg.result_path:
             self._add(Path(dlg.result_path), dlg.result_title)
 

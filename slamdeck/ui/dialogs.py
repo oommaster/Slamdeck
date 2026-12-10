@@ -1,17 +1,16 @@
-"""Dialogs: edit a sound (name, trim, volume, hotkey), download from YouTube, options."""
+"""Dialogs: edit a sound (name, trim, volume, hotkey) and the options menu."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
     QRadioButton, QSlider, QSpinBox, QVBoxLayout,
 )
 
 from slamdeck.audio import AudioEngine, output_devices
 from slamdeck.config import PLAY_MODES, Library, Settings, Sound
-from slamdeck.downloader import start_download
 from slamdeck.hotkeys import HotkeyManager
 from slamdeck.media import clamp_range, duration, trim
 from slamdeck.ui.widgets import HotkeyEdit, WaveformWidget
@@ -159,84 +158,6 @@ class SoundDialog(QDialog):
         self._timer.stop()
         self.engine.stop(PREVIEW_KEY)
         super().done(result)
-
-
-class DownloadDialog(QDialog):
-    """Paste a YouTube link and download its audio."""
-
-    def __init__(self, library: Library, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Add from YouTube")
-        self.resize(520, 140)
-        self.library = library
-        self.result_path: str | None = None
-        self.result_title: str = ""
-        self._thread = None
-        self._worker = None
-
-        self.url = QLineEdit()
-        self.url.setPlaceholderText("https://www.youtube.com/watch?v=…")
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 1000)
-        self.progress.hide()
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        self.go_btn = QPushButton("Download")
-        self.go_btn.setDefault(True)
-        self.cancel_btn = QPushButton("Cancel")
-
-        row = QHBoxLayout()
-        row.addWidget(self.status, 1)
-        row.addWidget(self.cancel_btn)
-        row.addWidget(self.go_btn)
-        lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Video link:"))
-        lay.addWidget(self.url)
-        lay.addWidget(self.progress)
-        lay.addLayout(row)
-
-        self.go_btn.clicked.connect(self._start)
-        self.cancel_btn.clicked.connect(self.reject)
-
-    def _start(self) -> None:
-        url = self.url.text().strip()
-        if not url:
-            return
-        self.go_btn.setEnabled(False)
-        self.url.setEnabled(False)
-        self.progress.show()
-        self.progress.setValue(0)
-        self.status.setText("Downloading…")
-        # Parent the thread to the main window so a cancelled download that is still
-        # finishing up doesn't get destroyed along with this dialog.
-        owner = self.parent() or self
-        self._thread, self._worker = start_download(url, self.library.sounds_dir, owner)
-        self._worker.progress.connect(self._on_progress)
-        self._worker.finished.connect(self._on_done)
-        self._worker.failed.connect(self._on_failed)
-
-    def _on_progress(self, frac: float) -> None:
-        if frac < 0:
-            self.progress.setRange(0, 0)  # busy indicator
-        else:
-            self.progress.setRange(0, 1000)
-            self.progress.setValue(int(frac * 1000))
-
-    def _on_done(self, path: str, title: str) -> None:
-        self.result_path, self.result_title = path, title
-        self.accept()
-
-    def _on_failed(self, msg: str) -> None:
-        self.progress.hide()
-        self.status.setText(f"Failed: {msg}")
-        self.go_btn.setEnabled(True)
-        self.url.setEnabled(True)
-
-    def reject(self) -> None:
-        if self._worker is not None and self._thread is not None and self._thread.isRunning():
-            self._worker.cancel()
-            self._thread.wait(5000)
-        super().reject()
 
 
 class SettingsDialog(QDialog):

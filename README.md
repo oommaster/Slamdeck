@@ -2,7 +2,7 @@
 
 A soundboard for Linux and Windows.
 
-- **YouTube downloads**: paste a link and the audio is downloaded straight into your board (uses yt-dlp, so most other sites work too).
+- **YouTube search and downloads**: search YouTube from inside the app (title, channel, length, views), then double-click a result to download its audio into your board. You can also paste a link; links from most other sites work too (uses yt-dlp). Videos over 20 minutes ask for confirmation first.
 - **Trimming**: drag start/end markers on the waveform and preview the result. Trimming is non-destructive, so the original file is kept and you can re-trim at any time.
 - **Global hotkeys**: bind any key or key combo (`F5`, `Ctrl+Shift+A`, `Alt+Num1`, …) to a sound. Hotkeys work while the app is in the background.
 - **Options**:
@@ -68,7 +68,7 @@ Layout:
 | `slamdeck/media.py` | ffmpeg decoding, trimming, waveform peaks |
 | `slamdeck/audio.py` | `Mixer` (voices and overlap/restart/toggle) and `AudioEngine` (output streams) |
 | `slamdeck/hotkeys.py` | global key listener, combo recording and matching |
-| `slamdeck/downloader.py` | yt-dlp download in a background thread |
+| `slamdeck/downloader.py` | yt-dlp search and download in background threads |
 | `slamdeck/ui/` | main window, dialogs, waveform and hotkey widgets |
 
 ## Ideas / TODO
