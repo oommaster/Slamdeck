@@ -33,7 +33,12 @@ APP_HOTKEYS = {
     "__fade_all__": ("fade_all_hotkey", "Fade out all"),
     "__next_page__": ("next_page_hotkey", "Next page"),
     "__prev_page__": ("prev_page_hotkey", "Previous page"),
+    "__random__": ("random_hotkey", "Random sound (this page)"),
+    "__queue__": ("queue_hotkey", "Play / stop the queue"),
 }
+THEMES = {"system": "Follow the system", "dark": "Dark", "light": "Light"}
+TILE_SIZES = {"small": "Small", "medium": "Medium", "large": "Large"}
+RECENT_LIMIT = 30
 
 
 def data_dir() -> Path:
@@ -66,6 +71,9 @@ class Sound:
     fade_in: float = 0.0  # seconds
     fade_out: float = 0.0  # seconds
     effects: dict = field(default_factory=dict)  # see effects.py
+    favorite: bool = False
+    cooldown: float = 0.0  # seconds before it can be triggered again (0 = no limit)
+    midi: str = ""  # MIDI trigger, e.g. "note:60" or "cc:21" (see midi.py)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Sound":
@@ -98,6 +106,17 @@ class Settings:
     ptt_release_delay: float = 0.3  # seconds to keep holding after the last sound ends
     close_to_tray: bool = True  # closing the window keeps Slamdeck running in the tray
     mic_passthrough_device: str | None = None  # input device mixed into the output, None = off
+    random_hotkey: str = ""
+    queue_hotkey: str = ""
+    normalize: bool = False  # even out loud and quiet sounds
+    theme: str = "system"
+    tile_size: str = "medium"
+    remote_enabled: bool = False  # phone remote web page
+    remote_port: int = 8765
+    remote_token: str = ""  # secret in the remote's link; made when first enabled
+    midi_enabled: bool = False
+    midi_port: str | None = None  # None = listen to every MIDI input
+    backup_keep: int = 14  # daily library backups to keep
 
     @classmethod
     def from_dict(cls, d: dict) -> "Settings":
@@ -110,6 +129,10 @@ class Settings:
             s.play_mode = "overlap"
         if s.update_mode not in UPDATE_MODES:
             s.update_mode = "ask"
+        if s.theme not in THEMES:
+            s.theme = "system"
+        if s.tile_size not in TILE_SIZES:
+            s.tile_size = "medium"
         return s
 
 
@@ -119,6 +142,7 @@ class Library:
     sounds: list[Sound] = field(default_factory=list)
     root: Path = field(default_factory=data_dir)
     pages: list[str] = field(default_factory=lambda: [DEFAULT_PAGE])
+    recent: list[str] = field(default_factory=list)  # sound ids, most recent first
 
     @property
     def sounds_dir(self) -> Path:
@@ -154,6 +178,7 @@ class Library:
             lib.settings = Settings.from_dict(raw.get("settings", {}))
             lib.sounds = [Sound.from_dict(d) for d in raw.get("sounds", [])]
             lib.pages = [p for p in raw.get("pages", []) if isinstance(p, str)]
+            lib.recent = [r for r in raw.get("recent", []) if isinstance(r, str)]
         lib.fix_pages()
         return lib
 
@@ -169,6 +194,19 @@ class Library:
             if s.page not in pages:
                 pages.append(s.page)
         self.pages = pages or [DEFAULT_PAGE]
+
+    def add_recent(self, sound_id: str) -> None:
+        if sound_id in self.recent:
+            self.recent.remove(sound_id)
+        self.recent.insert(0, sound_id)
+        del self.recent[RECENT_LIMIT:]
+
+    def recent_sounds(self) -> list[Sound]:
+        by_id = {s.id: s for s in self.sounds}
+        return [by_id[r] for r in self.recent if r in by_id]
+
+    def favorite_sounds(self) -> list[Sound]:
+        return [s for s in self.sounds if s.favorite]
 
     def page_sounds(self, page: str) -> list[Sound]:
         return [s for s in self.sounds if s.page == page]
@@ -202,6 +240,7 @@ class Library:
             "version": 1,
             "settings": asdict(self.settings),
             "pages": self.pages,
+            "recent": self.recent,
             "sounds": [asdict(s) for s in self.sounds],
         }
         tmp = self.path.with_suffix(".json.tmp")

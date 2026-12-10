@@ -85,12 +85,31 @@ def apply_fades(clip: np.ndarray, fade_in: float, fade_out: float) -> np.ndarray
     return out
 
 
+def normalize(clip: np.ndarray, target_rms: float = 0.1, max_gain: float = 8.0) -> np.ndarray:
+    """Scale the clip so its average loudness is about target_rms (-20 dBFS).
+
+    Quiet clips are boosted (at most max_gain, and never past full scale on their
+    peaks); loud clips are turned down.
+    """
+    if len(clip) == 0:
+        return clip
+    rms = float(np.sqrt(np.mean(np.square(clip, dtype=np.float64))))
+    peak = float(np.abs(clip).max())
+    if rms < 1e-6 or peak < 1e-6:
+        return clip
+    gain = min(target_rms / rms, 0.99 / peak, max_gain)
+    return (clip * gain).astype(np.float32)
+
+
 def prepare_clip(data: np.ndarray, start: float, end: float | None, fade_in: float = 0.0,
-                 fade_out: float = 0.0, effects: dict | None = None) -> np.ndarray:
-    """The clip that actually gets played: trimmed, effects applied, faded, click-free."""
+                 fade_out: float = 0.0, effects: dict | None = None,
+                 level: bool = False) -> np.ndarray:
+    """The clip that actually gets played: trimmed, effects applied, levelled, faded."""
     from slamdeck import effects as fx
 
     clip = fx.apply(trim(data, start, end), effects)
+    if level:
+        clip = normalize(clip)
     if fade_in > 0 or fade_out > 0:
         clip = apply_fades(clip, fade_in, fade_out)
     return fade_edges(clip)
