@@ -12,6 +12,7 @@ A soundboard for Linux and Windows.
     - **Toggle**: stop it.
   - Master volume, maximum number of sounds at once, and a stop-all hotkey.
   - Output device, plus an optional second device ("Also play on") so you can send sounds to a virtual mic and still hear them yourself.
+- **Auto-update**: on startup Slamdeck checks GitHub for a new version. If there is one, an "Update available" button appears in the status bar, showing what changed; one click installs it and restarts. The YouTube downloader (yt-dlp) also updates itself once a day, because YouTube changes often. Both can be turned off in Options, and Options → Updates → Check now checks right away. Auto-update needs Slamdeck installed from a git clone, which is what `install.sh` does.
 
 ## Install
 
@@ -80,6 +81,8 @@ Layout:
 | `slamdeck/audio.py` | `Mixer` (voices and overlap/restart/toggle) and `AudioEngine` (output streams) |
 | `slamdeck/hotkeys.py` | global key listener, combo recording and matching |
 | `slamdeck/downloader.py` | yt-dlp search and download in background threads |
+| `slamdeck/updater.py` | self-update (git pull) and yt-dlp updates |
+| `slamdeck/tasks.py` | helpers for running work on background threads |
 | `slamdeck/ui/` | main window, dialogs, waveform and hotkey widgets |
 
 ## Ideas / TODO

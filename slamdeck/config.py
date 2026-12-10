@@ -55,6 +55,9 @@ class Settings:
     output_device: str | None = None  # None = system default
     monitor_device: str | None = None  # optional second output (e.g. your headphones)
     stop_all_hotkey: str = ""
+    check_updates: bool = True  # look for a new Slamdeck version on startup
+    update_ytdlp: bool = True  # upgrade yt-dlp in the background once a day
+    last_ytdlp_update: float = 0.0  # unix time
 
     @classmethod
     def from_dict(cls, d: dict) -> "Settings":

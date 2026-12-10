@@ -7,25 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThread, Signal
 
 from slamdeck.media import ffmpeg_exe
-
-
-# Workers have no Qt parent, so keep a Python reference until their thread ends;
-# otherwise a closed dialog could let one be garbage-collected mid-run.
-_active: set = set()
-
-
-def _run_worker(worker: QObject, parent: QObject) -> QThread:
-    thread = QThread(parent)
-    worker.moveToThread(thread)
-    thread.started.connect(worker.run)
-    worker.finished.connect(thread.quit)
-    worker.failed.connect(thread.quit)
-    pair = (thread, worker)
-    _active.add(pair)
-    thread.finished.connect(lambda: _active.discard(pair))
-    thread.finished.connect(worker.deleteLater)
-    thread.start()
-    return thread
+from slamdeck.tasks import run_worker
 
 
 class _Cancelled(Exception):
@@ -99,7 +81,7 @@ class DownloadWorker(QObject):
 
 def start_download(url: str, dest: Path, parent: QObject) -> tuple[QThread, DownloadWorker]:
     worker = DownloadWorker(url, dest)
-    return _run_worker(worker, parent), worker
+    return run_worker(worker, parent), worker
 
 
 # ---- search -------------------------------------------------------------------
@@ -172,4 +154,4 @@ class SearchWorker(QObject):
 
 def start_search(request: int, query: str, parent: QObject) -> tuple[QThread, SearchWorker]:
     worker = SearchWorker(request, query)
-    return _run_worker(worker, parent), worker
+    return run_worker(worker, parent), worker

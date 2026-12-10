@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import shutil
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QBrush, QColor, QKeySequence
 from PySide6.QtWidgets import (
-    QFileDialog, QInputDialog, QListView, QListWidget, QListWidgetItem, QMainWindow,
-    QMenu, QMessageBox, QToolBar,
+    QApplication, QFileDialog, QInputDialog, QListView, QListWidget, QListWidgetItem,
+    QMainWindow, QMenu, QMessageBox, QPushButton, QToolBar,
 )
+
+from slamdeck import updater
+from slamdeck.tasks import run_in_thread
 
 from slamdeck.audio import AudioEngine
 from slamdeck.config import Library, Sound
@@ -68,11 +72,21 @@ class MainWindow(QMainWindow):
         self._timer.start(100)
         self._playing_shown: set[str] = set()
 
+        self._update_info: updater.UpdateInfo | None = None
+        self._manual_check = False
+        self._updating = False
+        self.update_btn = QPushButton()
+        self.update_btn.setStyleSheet("font-weight: bold;")
+        self.update_btn.clicked.connect(self.install_update)
+        self.update_btn.hide()
+        self.statusBar().addPermanentWidget(self.update_btn)
+
         self._load_all()
         self.refresh()
         self.apply_settings()
         if hotkeys.error:
             self.statusBar().showMessage(f"Global hotkeys unavailable: {hotkeys.error}")
+        QTimer.singleShot(1500, self._startup_updates)
 
     # ---- library / audio -------------------------------------------------
     def _load_all(self) -> None:
@@ -231,10 +245,95 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def open_options(self) -> None:
-        dlg = SettingsDialog(self.library.settings, self.library, self.hotkeys, self)
+        dlg = SettingsDialog(self.library.settings, self.library, self.hotkeys, self,
+                             on_check_updates=self.check_for_updates)
         if dlg.exec():
             self.library.save()
             self.apply_settings()
+
+    # ---- updates --------------------------------------------------------------
+    # Results come back through bound methods of this window so they run on the UI thread.
+    def _startup_updates(self) -> None:
+        s = self.library.settings
+        if s.check_updates and updater.is_git_checkout():
+            self._manual_check = False
+            self._start_check()
+        if s.update_ytdlp and time.time() - s.last_ytdlp_update > 24 * 3600:
+            worker = run_in_thread(updater.update_ytdlp, self)
+            worker.finished.connect(self._on_ytdlp_updated)
+            worker.failed.connect(self._on_ytdlp_failed)
+
+    def check_for_updates(self) -> None:
+        """'Check now' in Options: always reports the result."""
+        self._manual_check = True
+        self._start_check()
+
+    def _start_check(self) -> None:
+        worker = run_in_thread(updater.check, self)
+        worker.finished.connect(self._on_update_info)
+        worker.failed.connect(self._on_check_failed)
+
+    def _on_update_info(self, info: updater.UpdateInfo) -> None:
+        self._update_info = info
+        if info.behind:
+            self.update_btn.setText(f"Update available ({info.behind} new)")
+            self.update_btn.show()
+            if self._manual_check:
+                self.install_update()
+        else:
+            self.update_btn.hide()
+            if self._manual_check:
+                QMessageBox.information(self, "Updates", "Slamdeck is up to date.")
+
+    def _on_check_failed(self, msg: str) -> None:
+        if self._manual_check:
+            QMessageBox.warning(self, "Couldn't check for updates", msg)
+        else:
+            self.statusBar().showMessage(f"Update check failed: {msg}", 10000)
+
+    def install_update(self) -> None:
+        info = self._update_info
+        if info is None or not info.behind or self._updating:
+            return
+        changes = "\n".join(f"• {c}" for c in info.commits[:15])
+        if len(info.commits) > 15:
+            changes += f"\n… and {len(info.commits) - 15} more"
+        answer = QMessageBox.question(
+            self, "Update Slamdeck",
+            f"A new version is available. What's new:\n\n{changes}\n\n"
+            "Install it now? Slamdeck will restart.",
+        )
+        if answer != QMessageBox.Yes:
+            return
+        self._updating = True
+        self.update_btn.setEnabled(False)
+        self.update_btn.setText("Updating…")
+        deps = info.deps_changed
+        worker = run_in_thread(lambda: updater.apply(install_deps=deps), self)
+        worker.finished.connect(self._on_update_applied)
+        worker.failed.connect(self._on_update_failed)
+
+    def _on_update_applied(self, _result) -> None:
+        self.library.save()
+        updater.restart()
+        self.close()
+        QApplication.quit()
+
+    def _on_update_failed(self, msg: str) -> None:
+        self._updating = False
+        self.update_btn.setEnabled(True)
+        self.update_btn.setText("Update failed - retry")
+        QMessageBox.warning(self, "Update failed", msg)
+
+    def _on_ytdlp_updated(self, versions) -> None:
+        old, new = versions
+        self.library.settings.last_ytdlp_update = time.time()
+        self.library.save()
+        if old != new:
+            self.statusBar().showMessage(f"YouTube downloader updated ({old} → {new}).", 10000)
+
+    def _on_ytdlp_failed(self, msg: str) -> None:
+        self.statusBar().showMessage(f"Couldn't update the YouTube downloader: {msg}", 10000)
 
     def closeEvent(self, event) -> None:
         self.hotkeys.stop()

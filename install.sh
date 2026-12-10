@@ -21,6 +21,12 @@ python3 -m venv .venv
 .venv/bin/pip install --upgrade pip -q
 .venv/bin/pip install -e . -q
 
+# Lets the auto-updater fetch from GitHub without asking for a password (needed while
+# the repo is private).
+if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
+    gh auth setup-git
+fi
+
 echo "==> Adding the 'slamdeck' command"
 mkdir -p ~/.local/bin
 ln -sf "$APP_DIR/.venv/bin/slamdeck" ~/.local/bin/slamdeck

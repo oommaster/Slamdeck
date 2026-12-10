@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
     QRadioButton, QSlider, QSpinBox, QVBoxLayout,
 )
@@ -13,6 +13,7 @@ from slamdeck.audio import AudioEngine, output_devices
 from slamdeck.config import PLAY_MODES, Library, Settings, Sound
 from slamdeck.hotkeys import HotkeyManager
 from slamdeck.media import clamp_range, duration, trim
+from slamdeck.updater import current_version
 from slamdeck.ui.widgets import HotkeyEdit, WaveformWidget
 
 PREVIEW_KEY = "__preview__"
@@ -163,7 +164,8 @@ class SoundDialog(QDialog):
 class SettingsDialog(QDialog):
     """The Options menu."""
 
-    def __init__(self, settings: Settings, library: Library, hotkeys: HotkeyManager, parent=None):
+    def __init__(self, settings: Settings, library: Library, hotkeys: HotkeyManager, parent=None,
+                 on_check_updates=None):
         super().__init__(parent)
         self.setWindowTitle("Options")
         self.settings = settings
@@ -205,6 +207,23 @@ class SettingsDialog(QDialog):
         hint.setWordWrap(True)
         hint.setStyleSheet("color: gray;")
 
+        update_box = QGroupBox("Updates")
+        update_lay = QVBoxLayout(update_box)
+        self.check_updates = QCheckBox("Check for Slamdeck updates when it starts")
+        self.check_updates.setChecked(settings.check_updates)
+        self.update_ytdlp = QCheckBox("Keep the YouTube downloader (yt-dlp) up to date")
+        self.update_ytdlp.setToolTip("YouTube changes often; old yt-dlp versions stop working.")
+        self.update_ytdlp.setChecked(settings.update_ytdlp)
+        version_row = QHBoxLayout()
+        version_row.addWidget(QLabel(f"Version {current_version()}"), 1)
+        if on_check_updates is not None:
+            check_btn = QPushButton("Check now")
+            check_btn.clicked.connect(on_check_updates)
+            version_row.addWidget(check_btn)
+        update_lay.addWidget(self.check_updates)
+        update_lay.addWidget(self.update_ytdlp)
+        update_lay.addLayout(version_row)
+
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
@@ -213,6 +232,7 @@ class SettingsDialog(QDialog):
         lay.addWidget(mode_box)
         lay.addLayout(form)
         lay.addWidget(hint)
+        lay.addWidget(update_box)
         lay.addWidget(buttons)
 
     @staticmethod
@@ -241,4 +261,6 @@ class SettingsDialog(QDialog):
         s.output_device = self.output.currentData()
         s.monitor_device = self.monitor.currentData()
         s.stop_all_hotkey = combo
+        s.check_updates = self.check_updates.isChecked()
+        s.update_ytdlp = self.update_ytdlp.isChecked()
         self.accept()
