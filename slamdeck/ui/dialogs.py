@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QRadioButton, QSlider, QSpinBox, QVBoxLayout,
+    QRadioButton, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from slamdeck import virtualmic
 from slamdeck.audio import AudioEngine, output_devices
 from slamdeck.config import PLAY_MODES, Library, Settings, Sound
 from slamdeck.hotkeys import HotkeyManager
-from slamdeck.media import clamp_range, duration, trim
+from slamdeck.media import clamp_range, duration, prepare_clip
 from slamdeck.updater import current_version
 from slamdeck.ui.widgets import HotkeyEdit, WaveformWidget
 
@@ -132,7 +135,7 @@ class SoundDialog(QDialog):
         if PREVIEW_KEY in self.engine.playing_keys():
             self.engine.stop(PREVIEW_KEY)
             return
-        clip = trim(self.data, self.start_spin.value(), self.end_spin.value())
+        clip = prepare_clip(self.data, self.start_spin.value(), self.end_spin.value())
         self.engine.play(PREVIEW_KEY, clip, self.volume.value() / 100, "restart")
 
     def _tick(self) -> None:
@@ -191,6 +194,12 @@ class SettingsDialog(QDialog):
         master_row.addWidget(self.master, 1)
         master_row.addWidget(self.master_label)
 
+        self.buffer = QComboBox()
+        for key, label in (("small", "Small - lowest delay"), ("normal", "Normal"),
+                           ("large", "Large - use if you hear crackling")):
+            self.buffer.addItem(label, key)
+        self.buffer.setCurrentIndex(max(self.buffer.findData(settings.audio_buffer), 0))
+
         devices = output_devices()
         self.output = self._device_combo(devices, settings.output_device, "System default")
         self.monitor = self._device_combo(devices, settings.monitor_device, "None")
@@ -199,16 +208,101 @@ class SettingsDialog(QDialog):
         form = QFormLayout()
         form.addRow("Max sounds at once", self.max_voices)
         form.addRow("Master volume", master_row)
+        form.addRow("Audio buffer", self.buffer)
         form.addRow("Output device", self.output)
         form.addRow("Also play on", self.monitor)
         form.addRow("Stop-all hotkey", self.stop_all)
-        hint = QLabel("Tip: send the output to a virtual mic / loopback device and pick your "
-                      "headphones under 'Also play on' to hear what you play.")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: gray;")
+        dropouts = getattr(getattr(parent, "engine", None), "underruns", 0)
+        if dropouts:
+            note = QLabel(f"{dropouts} audio dropouts since the last change. If you hear "
+                          "crackling, choose a larger audio buffer.")
+            note.setWordWrap(True)
+            note.setStyleSheet("color: #e57373;")
+            form.addRow(note)
 
-        update_box = QGroupBox("Updates")
-        update_lay = QVBoxLayout(update_box)
+        playback = QWidget()
+        play_lay = QVBoxLayout(playback)
+        play_lay.addWidget(mode_box)
+        play_lay.addLayout(form)
+        play_lay.addStretch(1)
+
+        tabs = QTabWidget()
+        tabs.addTab(playback, "Playback")
+        tabs.addTab(self._mic_tab(settings), "Microphone")
+        tabs.addTab(self._update_tab(settings, on_check_updates), "Updates")
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._save)
+        buttons.rejected.connect(self.reject)
+
+        lay = QVBoxLayout(self)
+        lay.addWidget(tabs)
+        lay.addWidget(buttons)
+        self._sync_enabled()
+
+    @staticmethod
+    def _hint(text: str) -> QLabel:
+        label = QLabel(text)
+        label.setWordWrap(True)
+        label.setStyleSheet("color: gray;")
+        return label
+
+    def _mic_tab(self, settings: Settings) -> QWidget:
+        tab = QWidget()
+        lay = QVBoxLayout(tab)
+        self.vmic = QCheckBox(f"Create a virtual microphone (“{virtualmic.MIC_LABEL}”)")
+        self.vmic_source = QComboBox()
+        self.vmic_hear = QCheckBox("Hear the sounds on my headphones too")
+        self.vmic.setChecked(settings.virtual_mic)
+        self.vmic_hear.setChecked(settings.virtual_mic_hear)
+
+        if not virtualmic.available():
+            self.vmic.setChecked(False)
+            self.vmic.setEnabled(False)
+            if sys.platform == "win32":
+                lay.addWidget(self._hint(
+                    "On Windows, install a virtual cable (e.g. VB-Audio Cable). Set Output "
+                    "device to “CABLE Input” and Also play on to your headphones, then pick "
+                    "“CABLE Output” as your mic in Discord.<br><br>To mix your real mic in: "
+                    "Sound settings → More sound settings → Recording → your mic → Properties → "
+                    "Listen → tick “Listen to this device” and choose “CABLE Input”."))
+            else:
+                lay.addWidget(self._hint("Needs pactl (PipeWire or PulseAudio): "
+                                         "sudo apt install pulseaudio-utils"))
+        else:
+            self.vmic_source.addItem("Don't mix in my mic", None)
+            self.vmic_source.addItem("Default mic", "default")
+            try:
+                for name, desc in virtualmic.list_microphones():
+                    self.vmic_source.addItem(desc, name)
+            except virtualmic.VirtualMicError as exc:
+                lay.addWidget(self._hint(str(exc)))
+            current = settings.virtual_mic_source
+            idx = self.vmic_source.findData(current)
+            if idx < 0 and current:
+                self.vmic_source.addItem(f"{current} (missing)", current)
+                idx = self.vmic_source.count() - 1
+            self.vmic_source.setCurrentIndex(max(idx, 0))
+
+        form = QFormLayout()
+        form.addRow("Mix in my mic", self.vmic_source)
+        lay.addWidget(self.vmic)
+        lay.addLayout(form)
+        lay.addWidget(self.vmic_hear)
+        if virtualmic.available():
+            lay.addWidget(self._hint(
+                f"Your sounds and your real mic are combined into “{virtualmic.MIC_LABEL}”. "
+                "Choose it as the input device in Discord or your game. You hear the sounds "
+                "but not your own voice.<br><br>Turn off noise suppression in Discord "
+                "(Krisp), or it may filter out the sounds. While this is on, the Output "
+                "device settings on the Playback tab are not used."))
+        lay.addStretch(1)
+        self.vmic.toggled.connect(self._sync_enabled)
+        return tab
+
+    def _update_tab(self, settings: Settings, on_check_updates) -> QWidget:
+        tab = QWidget()
+        lay = QVBoxLayout(tab)
         self.check_updates = QCheckBox("Check for Slamdeck updates when it starts")
         self.check_updates.setChecked(settings.check_updates)
         self.update_ytdlp = QCheckBox("Keep the YouTube downloader (yt-dlp) up to date")
@@ -220,20 +314,18 @@ class SettingsDialog(QDialog):
             check_btn = QPushButton("Check now")
             check_btn.clicked.connect(on_check_updates)
             version_row.addWidget(check_btn)
-        update_lay.addWidget(self.check_updates)
-        update_lay.addWidget(self.update_ytdlp)
-        update_lay.addLayout(version_row)
+        lay.addWidget(self.check_updates)
+        lay.addWidget(self.update_ytdlp)
+        lay.addLayout(version_row)
+        lay.addStretch(1)
+        return tab
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
-
-        lay = QVBoxLayout(self)
-        lay.addWidget(mode_box)
-        lay.addLayout(form)
-        lay.addWidget(hint)
-        lay.addWidget(update_box)
-        lay.addWidget(buttons)
+    def _sync_enabled(self) -> None:
+        on = self.vmic.isChecked()
+        self.vmic_source.setEnabled(on)
+        self.vmic_hear.setEnabled(on)
+        self.output.setEnabled(not on)
+        self.monitor.setEnabled(not on)
 
     @staticmethod
     def _device_combo(devices: list[str], current: str | None, none_label: str) -> QComboBox:
@@ -261,6 +353,11 @@ class SettingsDialog(QDialog):
         s.output_device = self.output.currentData()
         s.monitor_device = self.monitor.currentData()
         s.stop_all_hotkey = combo
+        s.audio_buffer = self.buffer.currentData()
+        s.virtual_mic = self.vmic.isChecked()
+        if virtualmic.available():
+            s.virtual_mic_source = self.vmic_source.currentData()
+        s.virtual_mic_hear = self.vmic_hear.isChecked()
         s.check_updates = self.check_updates.isChecked()
         s.update_ytdlp = self.update_ytdlp.isChecked()
         self.accept()

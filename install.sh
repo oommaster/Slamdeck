@@ -7,11 +7,11 @@ APP_DIR="$PWD"
 
 echo "==> Installing system packages (needs sudo)"
 if command -v apt-get >/dev/null; then
-    sudo apt-get install -y python3-venv python3-dev build-essential libportaudio2
+    sudo apt-get install -y python3-venv python3-dev build-essential libportaudio2 pulseaudio-utils
 elif command -v pacman >/dev/null; then
-    sudo pacman -S --needed --noconfirm python portaudio base-devel
+    sudo pacman -S --needed --noconfirm python portaudio base-devel libpulse
 elif command -v dnf >/dev/null; then
-    sudo dnf install -y python3-devel gcc portaudio
+    sudo dnf install -y python3-devel gcc portaudio pulseaudio-utils
 else
     echo "Unknown package manager: install Python 3 (with venv), its headers, gcc and PortAudio yourself."
 fi

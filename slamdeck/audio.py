@@ -97,15 +97,28 @@ def output_devices() -> list[str]:
         return []
 
 
+# Audio buffer presets: (frames per callback, target latency in seconds). Bigger buffers
+# add delay but give Python more slack, which stops crackling from buffer underruns.
+BUFFER_SIZES = {
+    "small": (512, 0.03),
+    "normal": (1024, 0.06),
+    "large": (2048, 0.12),
+}
+
+
 class AudioEngine:
     def __init__(self) -> None:
         self._outputs: list[tuple[Mixer, object]] = []
         self.errors: list[str] = []
+        self.underruns = 0  # times the sound card ran out of audio (heard as crackles)
 
-    def configure(self, devices: list[str | None], max_voices: int, master: float) -> None:
+    def configure(self, devices: list[str | None], max_voices: int, master: float,
+                  buffer: str = "normal") -> None:
         """(Re)open one stream per device. None means the system default device."""
         self.close()
         self.errors = []
+        self.underruns = 0
+        blocksize, latency = BUFFER_SIZES.get(buffer, BUFFER_SIZES["normal"])
         try:
             import sounddevice as sd
         except Exception as exc:
@@ -119,13 +132,15 @@ class AudioEngine:
             mixer = Mixer(max_voices)
             mixer.master = master
 
-            def callback(outdata, frames, _time, _status, mixer=mixer):
+            def callback(outdata, frames, _time, status, mixer=mixer):
+                if status.output_underflow:
+                    self.underruns += 1
                 outdata[:] = mixer.render(frames)
 
             try:
                 stream = sd.OutputStream(
                     samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32",
-                    device=dev, callback=callback, latency="low",
+                    device=dev, callback=callback, blocksize=blocksize, latency=latency,
                 )
                 stream.start()
             except Exception as exc:

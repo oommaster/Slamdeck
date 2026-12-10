@@ -48,13 +48,12 @@ ffmpeg is used from your `PATH` if it is installed. If not, the copy bundled wit
 
 ### Playing into a voice chat (virtual mic)
 
-- **Linux (PipeWire/PulseAudio):**
-  ```bash
-  pactl load-module module-null-sink sink_name=slamdeck sink_properties=device.description=Slamdeck
-  pactl load-module module-loopback source=<your-mic> sink=slamdeck   # optional: mix your real mic in
-  ```
-  In Options, set **Output device** to `Slamdeck` and **Also play on** to your headphones. In Discord or your game, pick `Monitor of Slamdeck` as the microphone.
-- **Windows:** install a virtual cable such as VB-Audio Cable. Set **Output device** to `CABLE Input` and **Also play on** to your headphones, then select `CABLE Output` as the mic in your chat app.
+- **Linux (built in):** go to Options → Microphone and tick **Create a virtual microphone**. Pick your real mic under "Mix in my mic". In Discord or your game, choose **Slamdeck-Microphone** as the input device. Others hear your voice and your sounds, and you hear the sounds but not yourself. Turn off Discord's noise suppression, or it may filter the sounds out. This needs `pactl`, which works with PipeWire or PulseAudio (`sudo apt install pulseaudio-utils`). The virtual devices are removed when Slamdeck closes.
+- **Windows:** install a virtual cable such as VB-Audio Cable. Set **Output device** to `CABLE Input` and **Also play on** to your headphones, then pick `CABLE Output` as the mic in your chat app. To mix your real mic in, go to Sound settings → Recording → your mic → Properties → Listen, tick "Listen to this device", and choose `CABLE Input`.
+
+### Crackling?
+
+Go to Options → Playback → **Audio buffer** and choose **Large**. Options also shows how many audio dropouts have happened since the last settings change.
 
 ## Where things are stored
 
@@ -81,6 +80,7 @@ Layout:
 | `slamdeck/audio.py` | `Mixer` (voices and overlap/restart/toggle) and `AudioEngine` (output streams) |
 | `slamdeck/hotkeys.py` | global key listener, combo recording and matching |
 | `slamdeck/downloader.py` | yt-dlp search and download in background threads |
+| `slamdeck/virtualmic.py` | Linux virtual microphone (pactl null sinks and loopbacks) |
 | `slamdeck/updater.py` | self-update (git pull) and yt-dlp updates |
 | `slamdeck/tasks.py` | helpers for running work on background threads |
 | `slamdeck/ui/` | main window, dialogs, waveform and hotkey widgets |

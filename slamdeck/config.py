@@ -58,6 +58,10 @@ class Settings:
     check_updates: bool = True  # look for a new Slamdeck version on startup
     update_ytdlp: bool = True  # upgrade yt-dlp in the background once a day
     last_ytdlp_update: float = 0.0  # unix time
+    audio_buffer: str = "normal"  # small / normal / large, see audio.BUFFER_SIZES
+    virtual_mic: bool = False  # Linux: create "Slamdeck-Microphone"
+    virtual_mic_source: str | None = "default"  # real mic mixed in: name, "default" or None
+    virtual_mic_hear: bool = True  # also play the sounds on your headphones
 
     @classmethod
     def from_dict(cls, d: dict) -> "Settings":

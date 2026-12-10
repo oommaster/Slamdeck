@@ -61,6 +61,22 @@ def trim(data: np.ndarray, start: float, end: float | None) -> np.ndarray:
     return data[int(round(start * SAMPLE_RATE)): int(round(end * SAMPLE_RATE))]
 
 
+def fade_edges(clip: np.ndarray, ms: float = 4.0) -> np.ndarray:
+    """Copy of the clip with a very short fade in and out, so cut points don't click."""
+    out = np.array(clip, dtype=np.float32, copy=True)
+    n = min(int(SAMPLE_RATE * ms / 1000), len(out) // 2)
+    if n > 0:
+        ramp = np.linspace(0.0, 1.0, n, dtype=np.float32)[:, None]
+        out[:n] *= ramp
+        out[-n:] *= ramp[::-1]
+    return out
+
+
+def prepare_clip(data: np.ndarray, start: float, end: float | None) -> np.ndarray:
+    """The trimmed, click-free clip that actually gets played."""
+    return fade_edges(trim(data, start, end))
+
+
 def peaks(data: np.ndarray, buckets: int) -> np.ndarray:
     """Max absolute amplitude per bucket, for drawing a waveform. Shape (buckets,)."""
     if buckets <= 0 or len(data) == 0:

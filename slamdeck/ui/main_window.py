@@ -13,13 +13,13 @@ from PySide6.QtWidgets import (
     QMainWindow, QMenu, QMessageBox, QPushButton, QToolBar,
 )
 
-from slamdeck import updater
+from slamdeck import updater, virtualmic
 from slamdeck.tasks import run_in_thread
 
 from slamdeck.audio import AudioEngine
 from slamdeck.config import Library, Sound
 from slamdeck.hotkeys import HotkeyManager, display_combo
-from slamdeck.media import decode, trim
+from slamdeck.media import decode, prepare_clip
 from slamdeck.ui.dialogs import SettingsDialog, SoundDialog
 from slamdeck.ui.youtube import YouTubeDialog
 
@@ -81,6 +81,8 @@ class MainWindow(QMainWindow):
         self.update_btn.hide()
         self.statusBar().addPermanentWidget(self.update_btn)
 
+        self.vmic = virtualmic.VirtualMic()
+        self._route_attempts = 0
         self._load_all()
         self.refresh()
         self.apply_settings()
@@ -102,7 +104,7 @@ class MainWindow(QMainWindow):
     def _cache(self, sound: Sound, reload: bool = False) -> None:
         if reload or sound.id not in self._full:
             self._full[sound.id] = decode(self.library.sound_path(sound))
-        self._clips[sound.id] = trim(self._full[sound.id], sound.start, sound.end)
+        self._clips[sound.id] = prepare_clip(self._full[sound.id], sound.start, sound.end)
 
     def trigger(self, sound_id: str) -> None:
         sound = self.library.get(sound_id)
@@ -119,13 +121,46 @@ class MainWindow(QMainWindow):
 
     def apply_settings(self) -> None:
         s = self.library.settings
-        devices = [s.output_device]
-        if s.monitor_device:
-            devices.append(s.monitor_device)
-        self.engine.configure(devices, s.max_voices, s.master_volume)
-        if self.engine.errors:
-            self.statusBar().showMessage(" | ".join(self.engine.errors))
+        messages = []
+        use_vmic = False
+        if virtualmic.available():
+            if s.virtual_mic:
+                try:
+                    self.vmic.setup(s.virtual_mic_source, s.virtual_mic_hear)
+                    use_vmic = True
+                except virtualmic.VirtualMicError as exc:
+                    messages.append(f"Virtual mic failed: {exc}")
+            else:
+                self.vmic.teardown()  # also clears leftovers from a crash
+
+        if use_vmic:
+            devices = [None]  # one stream, moved into the virtual mic below
+        else:
+            devices = [s.output_device]
+            if s.monitor_device:
+                devices.append(s.monitor_device)
+        self.engine.configure(devices, s.max_voices, s.master_volume, s.audio_buffer)
+        messages += self.engine.errors
+        if use_vmic:
+            self._route_attempts = 0
+            self._route_to_vmic()
+        self.statusBar().showMessage(" | ".join(messages))
         self.update_bindings()
+
+    def _route_to_vmic(self) -> None:
+        """Move our output stream into the virtual mic; it can take a moment to appear."""
+        try:
+            moved = self.vmic.route_own_streams()
+        except virtualmic.VirtualMicError as exc:
+            self.statusBar().showMessage(f"Virtual mic: {exc}")
+            return
+        if moved:
+            self.statusBar().showMessage(f"Virtual mic on: pick “{virtualmic.MIC_LABEL}” in Discord.", 8000)
+        elif self._route_attempts < 10:
+            self._route_attempts += 1
+            QTimer.singleShot(200, self._route_to_vmic)
+        else:
+            self.statusBar().showMessage("Virtual mic: couldn't find Slamdeck's audio stream to route.")
 
     def update_bindings(self) -> None:
         bindings = {s.id: s.hotkey for s in self.library.sounds}
@@ -338,4 +373,6 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self.hotkeys.stop()
         self.engine.close()
+        if self.vmic.active:
+            self.vmic.teardown()
         super().closeEvent(event)
