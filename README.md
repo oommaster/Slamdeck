@@ -97,4 +97,5 @@ Layout:
 - Pages or categories of sounds, and drag to reorder
 - Per-sound play-mode override
 - Fade in/out on trim points
+- Per-sound audio effects: distortion/bitcrush (beyond today's hard clipping above 100%), pitch shift, speed, reverb, echo, bass boost
 - Wayland global shortcuts through the XDG GlobalShortcuts portal
