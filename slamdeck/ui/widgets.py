@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QSpinBox, QWidget
 
 from slamdeck.hotkeys import HotkeyManager, display_combo
@@ -15,23 +15,29 @@ from slamdeck.volume import (
 
 
 class WaveformWidget(QWidget):
-    """Shows a clip's waveform with draggable start/end handles.
+    """Shows a clip's waveform with draggable start/end handles and a playhead.
 
-    Drag a handle to move it; click elsewhere to move the closer handle there.
+    Drag a handle to move it; click elsewhere to move the closer handle there. The strip
+    along the bottom is a seek bar: click or drag it to place the playhead, which is
+    where Preview starts. Times are absolute (seconds into the file), so moving the trim
+    handles doesn't move the playhead.
     """
 
     rangeChanged = Signal(float, float)
+    seeked = Signal(float)  # the playhead was placed here by the user
+    SEEK_BAR = 16  # height of the seek strip, px
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(120)
+        self.setMinimumHeight(130)
         self.setMouseTracking(True)
         self._data = np.zeros((0, 2), dtype=np.float32)
         self._peaks = np.zeros(0)
         self._total = 0.0
         self.start = 0.0
         self.end = 0.0
-        self.playhead: float | None = None
+        self.playhead: float | None = None  # while previewing
+        self.cursor: float | None = None  # placed by the user; None = the start handle
         self._drag: str | None = None
 
     def set_data(self, data: np.ndarray) -> None:
@@ -49,6 +55,12 @@ class WaveformWidget(QWidget):
             self.playhead = seconds
             self.update()
 
+    def play_from(self) -> float:
+        """Where Preview should start: the playhead if it's inside the trim, else start."""
+        if self.cursor is not None and self.start <= self.cursor < self.end:
+            return self.cursor
+        return self.start
+
     # geometry helpers
     def _x(self, t: float) -> float:
         return 0.0 if self._total <= 0 else t / self._total * self.width()
@@ -63,51 +75,75 @@ class WaveformWidget(QWidget):
     def paintEvent(self, _event):
         p = QPainter(self)
         w, h = self.width(), self.height()
+        wave_h = h - self.SEEK_BAR
         p.fillRect(self.rect(), QColor("#1e1f24"))
         if len(self._peaks) != w and self._total > 0:
             self._peaks = peaks(self._data, w)
-        mid = h / 2
+        mid = wave_h / 2
         x0, x1 = self._x(self.start), self._x(self.end)
         for x, v in enumerate(self._peaks):
             inside = x0 <= x <= x1
             p.setPen(QColor("#4fc3f7") if inside else QColor("#4a5560"))
-            half = max(v * (h / 2 - 4), 0.5)
+            half = max(v * (wave_h / 2 - 4), 0.5)
             p.drawLine(x, int(mid - half), x, int(mid + half))
         # dim the trimmed-away parts
         shade = QColor(0, 0, 0, 120)
-        p.fillRect(QRectF(0, 0, x0, h), shade)
-        p.fillRect(QRectF(x1, 0, w - x1, h), shade)
+        p.fillRect(QRectF(0, 0, x0, wave_h), shade)
+        p.fillRect(QRectF(x1, 0, w - x1, wave_h), shade)
         for x, color in ((x0, "#66bb6a"), (x1, "#ef5350")):
             p.setPen(QPen(QColor(color), 2))
-            p.drawLine(int(x), 0, int(x), h)
+            p.drawLine(int(x), 0, int(x), wave_h)
             p.fillRect(QRectF(x - 5, 0, 10, 10), QColor(color))
-        if self.playhead is not None:
-            p.setPen(QPen(QColor("#ffffff"), 1))
-            px = int(self._x(self.start + self.playhead))
-            p.drawLine(px, 0, px, h)
+        # seek strip and playhead
+        p.fillRect(QRectF(0, wave_h, w, self.SEEK_BAR), QColor("#2b2d33"))
+        if self._drag == "cursor" or self.playhead is None:
+            t, color = (self.cursor if self.cursor is not None else self.start), "#ffd54f"
+        else:
+            t, color = self.playhead, "#ffffff"
+        px = int(self._x(t))
+        p.setPen(QPen(QColor(color), 1))
+        p.drawLine(px, 0, px, h)
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(px - 6, h), QPointF(px + 6, h), QPointF(px, wave_h + 2)]))
         p.end()
 
     def _nearest(self, x: float) -> str:
         return "start" if abs(x - self._x(self.start)) <= abs(x - self._x(self.end)) else "end"
 
+    def _in_seek_bar(self, y: float) -> bool:
+        return y >= self.height() - self.SEEK_BAR
+
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and self._total > 0:
-            self._drag = self._nearest(e.position().x())
-            self._move(e.position().x())
+        if e.button() != Qt.LeftButton or self._total <= 0:
+            return
+        x, y = e.position().x(), e.position().y()
+        self._drag = "cursor" if self._in_seek_bar(y) else self._nearest(x)
+        self._move(x)
 
     def mouseMoveEvent(self, e):
+        x, y = e.position().x(), e.position().y()
         if self._drag:
-            self._move(e.position().x())
+            self._move(x)
+        elif self._in_seek_bar(y):
+            self.setCursor(Qt.PointingHandCursor)
         else:
-            near = min(abs(e.position().x() - self._x(self.start)),
-                       abs(e.position().x() - self._x(self.end)))
+            near = min(abs(x - self._x(self.start)), abs(x - self._x(self.end)))
             self.setCursor(Qt.SizeHorCursor if near < 6 else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, _e):
+        was = self._drag
         self._drag = None
+        if was == "cursor" and self.cursor is not None:
+            self.seeked.emit(self.cursor)
+        self.update()
 
     def _move(self, x: float) -> None:
         t = self._t(x)
+        if self._drag == "cursor":
+            self.cursor = t
+            self.update()
+            return
         if self._drag == "start":
             self.start = min(t, self.end)
         else:

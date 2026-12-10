@@ -91,7 +91,8 @@ class SoundDialog(QDialog):
         buttons.rejected.connect(self.reject)
 
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Drag the green (start) and red (end) markers to trim."))
+        lay.addWidget(QLabel("Drag the green (start) and red (end) markers to trim. "
+                             "Click or drag the bottom strip to move the playhead."))
         lay.addWidget(self.wave, 1)
         lay.addLayout(trim_row)
         bottom = QHBoxLayout()
@@ -105,6 +106,9 @@ class SoundDialog(QDialog):
         self.end_spin.valueChanged.connect(self._from_spins)
         self.reset_btn.clicked.connect(lambda: self._set_range(0.0, total))
         self.preview_btn.clicked.connect(self._toggle_preview)
+        self.wave.seeked.connect(self._on_seek)
+        self._preview_from = self._preview_to = 0.0
+        self._preview_scale = 1.0
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -187,24 +191,34 @@ class SoundDialog(QDialog):
         if PREVIEW_KEY in self.engine.playing_keys():
             self.engine.stop(PREVIEW_KEY)
             return
-        start, end = self.start_spin.value(), self.end_spin.value()
+        self._play_preview()
+
+    def _play_preview(self) -> None:
+        start, end = self.wave.play_from(), self.end_spin.value()
+        fade_in = self.fade_in.value() if start == self.start_spin.value() else 0.0
         try:
-            clip = prepare_clip(self.data, start, end, self.fade_in.value(),
-                                self.fade_out.value(), self.effect_values())
+            clip = prepare_clip(self.data, start, end, fade_in, self.fade_out.value(),
+                                self.effect_values(), self.library.settings.normalize)
         except Exception as exc:
             QMessageBox.warning(self, "Effects failed", str(exc))
             return
         # Map playback position back onto the waveform when effects change the length.
+        self._preview_from, self._preview_to = start, end
         self._preview_scale = (end - start) / max(duration(clip), 1e-6)
         self.engine.play(PREVIEW_KEY, clip, self.volume.gain(), "restart")
 
+    def _on_seek(self, _seconds: float) -> None:
+        if PREVIEW_KEY in self.engine.playing_keys():
+            self._play_preview()  # jump there while previewing
+
     def _tick(self) -> None:
         pos = self.engine.position(PREVIEW_KEY)
-        reversed_ = self.effect_values().get("reverse")
-        if pos is not None:
-            pos *= getattr(self, "_preview_scale", 1.0)
-            if reversed_:
-                pos = (self.end_spin.value() - self.start_spin.value()) - pos
+        if pos is not None:  # absolute time in the file, unaffected by moving the handles
+            pos *= self._preview_scale
+            if self.effect_values().get("reverse"):
+                pos = self._preview_to - pos
+            else:
+                pos = self._preview_from + pos
         self.wave.set_playhead(pos)
         self.preview_btn.setText("■ Stop" if pos is not None else "▶ Preview")
 
