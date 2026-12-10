@@ -16,34 +16,106 @@ from slamdeck.media import CHANNELS, SAMPLE_RATE
 
 
 class Voice:
-    __slots__ = ("key", "data", "pos", "gain")
+    __slots__ = ("key", "data", "pos", "gain", "loop", "fade_left", "fade_len")
 
-    def __init__(self, key: str, data: np.ndarray, gain: float):
+    def __init__(self, key: str, data: np.ndarray, gain: float, loop: bool = False):
         self.key = key
         self.data = data
         self.pos = 0
         self.gain = gain
+        self.loop = loop
+        self.fade_left: int | None = None  # frames left in a fade-out, None = not fading
+        self.fade_len = 0
+
+    def take(self, frames: int) -> np.ndarray:
+        """The next `frames` frames (fewer at the end of a non-looping sound)."""
+        n = len(self.data)
+        if not self.loop:
+            chunk = self.data[self.pos: self.pos + frames]
+            self.pos += len(chunk)
+            return chunk
+        idx = (self.pos + np.arange(frames)) % n
+        self.pos = (self.pos + frames) % n
+        return self.data[idx]
+
+    @property
+    def finished(self) -> bool:
+        if self.fade_left is not None and self.fade_left <= 0:
+            return True
+        return not self.loop and self.pos >= len(self.data)
+
+
+class MicBuffer:
+    """Thread-safe FIFO carrying live mic audio from the input stream to the output.
+
+    Input and output run on separate clocks, so the buffer keeps about `target` frames:
+    it waits until that much is queued before playing, and drops old audio if it grows
+    too far ahead (which would otherwise add ever more delay).
+    """
+
+    def __init__(self, target: int = 2048, gain: float = 1.0):
+        self.target = target
+        self.gain = gain
+        self._buf = np.zeros((0, CHANNELS), dtype=np.float32)
+        self._primed = False
+        self._lock = threading.Lock()
+
+    def write(self, data: np.ndarray) -> None:
+        data = np.asarray(data, dtype=np.float32)
+        if data.ndim == 1:
+            data = data[:, None]
+        if data.shape[1] == 1:
+            data = np.repeat(data, CHANNELS, axis=1)
+        data = data[:, :CHANNELS]
+        with self._lock:
+            self._buf = np.concatenate([self._buf, data])
+            if len(self._buf) > self.target * 4:
+                self._buf = self._buf[-self.target:]
+
+    def read(self, frames: int) -> np.ndarray:
+        out = np.zeros((frames, CHANNELS), dtype=np.float32)
+        with self._lock:
+            if not self._primed:
+                if len(self._buf) < self.target:
+                    return out
+                self._primed = True
+            n = min(frames, len(self._buf))
+            out[:n] = self._buf[:n]
+            self._buf = self._buf[n:]
+            if n < frames:
+                self._primed = False  # ran dry: build the cushion up again
+        return out * self.gain if self.gain != 1.0 else out
+
+    @property
+    def queued(self) -> int:
+        with self._lock:
+            return len(self._buf)
 
 
 class Mixer:
     def __init__(self, max_voices: int = 32):
         self.max_voices = max_voices
         self.master = 1.0
+        self.mic: MicBuffer | None = None  # live mic mixed in (not affected by master)
         self._voices: list[Voice] = []
         self._lock = threading.Lock()
 
-    def play(self, key: str, data: np.ndarray, gain: float = 1.0, mode: str = "overlap") -> bool:
-        """Trigger a sound. Returns True if it started, False if toggle mode stopped it."""
+    def play(self, key: str, data: np.ndarray, gain: float = 1.0, mode: str = "overlap",
+             loop: bool = False) -> bool:
+        """Trigger a sound. Returns True if it started, False if it was stopped instead.
+
+        Looping sounds always toggle: triggering one that is playing stops it.
+        """
         with self._lock:
             playing = [v for v in self._voices if v.key == key]
-            if mode == "toggle" and playing:
+            if (mode == "toggle" or loop) and playing:
                 self._voices = [v for v in self._voices if v.key != key]
                 return False
             if mode in ("restart", "toggle"):
                 self._voices = [v for v in self._voices if v.key != key]
             if len(data) == 0:
                 return False
-            self._voices.append(Voice(key, data, gain))
+            self._voices.append(Voice(key, data, gain, loop))
             # Drop the oldest voices if over the limit.
             if len(self._voices) > self.max_voices:
                 self._voices = self._voices[-self.max_voices:]
@@ -52,6 +124,15 @@ class Mixer:
     def stop(self, key: str | None = None) -> None:
         with self._lock:
             self._voices = [] if key is None else [v for v in self._voices if v.key != key]
+
+    def fade_out(self, seconds: float, key: str | None = None) -> None:
+        """Fade sounds (all, or one) to silence over `seconds`, then stop them."""
+        frames = max(int(seconds * SAMPLE_RATE), 1)
+        with self._lock:
+            for v in self._voices:
+                if key is None or v.key == key:
+                    if v.fade_left is None or v.fade_left > frames:
+                        v.fade_left = v.fade_len = frames
 
     def is_playing(self, key: str) -> bool:
         with self._lock:
@@ -74,17 +155,51 @@ class Mixer:
         with self._lock:
             alive = []
             for v in self._voices:
-                chunk = v.data[v.pos: v.pos + frames]
+                chunk = v.take(frames)
                 n = len(chunk)
-                out[:n] += chunk * v.gain
-                v.pos += n
-                if v.pos < len(v.data):
+                if v.fade_left is not None:
+                    left = v.fade_left - np.arange(n, dtype=np.float32)
+                    ramp = np.clip(left / v.fade_len, 0.0, 1.0)
+                    out[:n] += chunk * (v.gain * ramp)[:, None]
+                    v.fade_left -= n
+                else:
+                    out[:n] += chunk * v.gain
+                if not v.finished:
                     alive.append(v)
             self._voices = alive
             master = self.master
         out *= master
+        if self.mic is not None:
+            out += self.mic.read(frames)
         np.clip(out, -1.0, 1.0, out=out)
         return out
+
+
+def _devices(sd, kind: str) -> list[tuple[int, str]]:
+    """(index, name) of devices of one kind, on the default host API only.
+
+    Windows lists every device once per host API (MME, DirectSound, WASAPI...), and
+    opening by name then fails as ambiguous; sticking to one host API avoids that.
+    """
+    try:
+        hostapi = sd.default.hostapi
+    except Exception:
+        hostapi = None
+    out = []
+    for i, d in enumerate(sd.query_devices()):
+        if d[f"max_{kind}_channels"] > 0 and (hostapi is None or d["hostapi"] == hostapi):
+            out.append((i, d["name"]))
+    return out
+
+
+def resolve_device(sd, name: str | None, kind: str):
+    """A device index for `name` (None = the system default)."""
+    if name is None:
+        return None
+    for index, dev_name in _devices(sd, kind):
+        if dev_name == name:
+            return index
+    raise ValueError(f"'{name}' is not connected")
 
 
 def output_devices() -> list[str]:
@@ -92,9 +207,29 @@ def output_devices() -> list[str]:
     try:
         import sounddevice as sd
 
-        return [d["name"] for d in sd.query_devices() if d["max_output_channels"] > 0]
+        return [name for _, name in _devices(sd, "output")]
     except Exception:
         return []
+
+
+def input_devices() -> list[str]:
+    """Names of the available input devices (microphones)."""
+    try:
+        import sounddevice as sd
+
+        return [name for _, name in _devices(sd, "input")]
+    except Exception:
+        return []
+
+
+def _extra(sd):
+    """On Windows WASAPI, let the system convert sample rates (else 48 kHz may fail)."""
+    try:
+        if sd.query_hostapis(sd.default.hostapi)["name"] == "Windows WASAPI":
+            return sd.WasapiSettings(auto_convert=True)
+    except Exception:
+        pass
+    return None
 
 
 # Audio buffer presets: (frames per callback, target latency in seconds). Bigger buffers
@@ -109,12 +244,17 @@ BUFFER_SIZES = {
 class AudioEngine:
     def __init__(self) -> None:
         self._outputs: list[tuple[Mixer, object]] = []
+        self._mic_stream = None
         self.errors: list[str] = []
         self.underruns = 0  # times the sound card ran out of audio (heard as crackles)
 
     def configure(self, devices: list[str | None], max_voices: int, master: float,
-                  buffer: str = "normal") -> None:
-        """(Re)open one stream per device. None means the system default device."""
+                  buffer: str = "normal", mic_device: str | None = None) -> None:
+        """(Re)open one stream per device. None means the system default device.
+
+        mic_device: a microphone mixed live into the first device only (so a monitor
+        device plays just the sounds and you don't hear yourself).
+        """
         self.close()
         self.errors = []
         self.underruns = 0
@@ -140,15 +280,46 @@ class AudioEngine:
             try:
                 stream = sd.OutputStream(
                     samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32",
-                    device=dev, callback=callback, blocksize=blocksize, latency=latency,
+                    device=resolve_device(sd, dev, "output"), callback=callback,
+                    blocksize=blocksize, latency=latency, extra_settings=_extra(sd),
                 )
                 stream.start()
             except Exception as exc:
                 self.errors.append(f"Could not open '{dev or 'default'}': {exc}")
                 continue
             self._outputs.append((mixer, stream))
+        if mic_device and self._outputs:
+            self._open_mic(sd, mic_device, blocksize, latency)
+
+    def _open_mic(self, sd, name: str, blocksize: int, latency: float) -> None:
+        buf = MicBuffer(target=blocksize * 2)
+        try:
+            index = resolve_device(sd, name, "input")
+            channels = min(int(sd.query_devices(index)["max_input_channels"]), CHANNELS)
+
+            def callback(indata, _frames, _time, _status):
+                buf.write(indata)
+
+            stream = sd.InputStream(
+                samplerate=SAMPLE_RATE, channels=channels, dtype="float32", device=index,
+                callback=callback, blocksize=blocksize, latency=latency,
+                extra_settings=_extra(sd),
+            )
+            stream.start()
+        except Exception as exc:
+            self.errors.append(f"Could not open mic '{name}': {exc}")
+            return
+        self._mic_stream = stream
+        self._outputs[0][0].mic = buf
 
     def close(self) -> None:
+        if self._mic_stream is not None:
+            try:
+                self._mic_stream.stop()
+                self._mic_stream.close()
+            except Exception:
+                pass
+            self._mic_stream = None
         for _, stream in self._outputs:
             try:
                 stream.stop()
@@ -165,13 +336,18 @@ class AudioEngine:
         for m in self.mixers:
             m.master = value
 
-    def play(self, key: str, data: np.ndarray, gain: float, mode: str) -> None:
+    def play(self, key: str, data: np.ndarray, gain: float, mode: str,
+             loop: bool = False) -> None:
         for m in self.mixers:
-            m.play(key, data, gain, mode)
+            m.play(key, data, gain, mode, loop)
 
     def stop(self, key: str | None = None) -> None:
         for m in self.mixers:
             m.stop(key)
+
+    def fade_out(self, seconds: float, key: str | None = None) -> None:
+        for m in self.mixers:
+            m.fade_out(seconds, key)
 
     def playing_keys(self) -> set[str]:
         keys: set[str] = set()

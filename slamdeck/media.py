@@ -72,9 +72,28 @@ def fade_edges(clip: np.ndarray, ms: float = 4.0) -> np.ndarray:
     return out
 
 
-def prepare_clip(data: np.ndarray, start: float, end: float | None) -> np.ndarray:
-    """The trimmed, click-free clip that actually gets played."""
-    return fade_edges(trim(data, start, end))
+def apply_fades(clip: np.ndarray, fade_in: float, fade_out: float) -> np.ndarray:
+    """Linear fade in/out over the given seconds (in place on a copy)."""
+    out = np.array(clip, dtype=np.float32, copy=True)
+    n = len(out)
+    fi = min(int(max(fade_in, 0) * SAMPLE_RATE), n)
+    fo = min(int(max(fade_out, 0) * SAMPLE_RATE), n)
+    if fi > 0:
+        out[:fi] *= np.linspace(0.0, 1.0, fi, dtype=np.float32)[:, None]
+    if fo > 0:
+        out[n - fo:] *= np.linspace(1.0, 0.0, fo, dtype=np.float32)[:, None]
+    return out
+
+
+def prepare_clip(data: np.ndarray, start: float, end: float | None, fade_in: float = 0.0,
+                 fade_out: float = 0.0, effects: dict | None = None) -> np.ndarray:
+    """The clip that actually gets played: trimmed, effects applied, faded, click-free."""
+    from slamdeck import effects as fx
+
+    clip = fx.apply(trim(data, start, end), effects)
+    if fade_in > 0 or fade_out > 0:
+        clip = apply_fades(clip, fade_in, fade_out)
+    return fade_edges(clip)
 
 
 def peaks(data: np.ndarray, buckets: int) -> np.ndarray:

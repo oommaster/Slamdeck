@@ -25,6 +25,17 @@ UPDATE_MODES = {
 }
 
 
+DEFAULT_PAGE = "Main"
+
+# App-wide hotkeys stored in Settings: binding id -> (settings field, label).
+APP_HOTKEYS = {
+    "__stop_all__": ("stop_all_hotkey", "Stop all"),
+    "__fade_all__": ("fade_all_hotkey", "Fade out all"),
+    "__next_page__": ("next_page_hotkey", "Next page"),
+    "__prev_page__": ("prev_page_hotkey", "Previous page"),
+}
+
+
 def data_dir() -> Path:
     """Folder holding library.json and the downloaded/imported audio files."""
     override = os.environ.get("SLAMDECK_HOME")
@@ -48,6 +59,13 @@ class Sound:
     volume: float = 1.0
     hotkey: str = ""  # combo string, see hotkeys.py, "" = unbound
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    page: str = DEFAULT_PAGE
+    color: str = ""  # tile colour, "#rrggbb" or "" for the default
+    emoji: str = ""  # shown before the name on the tile
+    loop: bool = False  # repeat until stopped; triggering it again stops it
+    fade_in: float = 0.0  # seconds
+    fade_out: float = 0.0  # seconds
+    effects: dict = field(default_factory=dict)  # see effects.py
 
     @classmethod
     def from_dict(cls, d: dict) -> "Sound":
@@ -71,6 +89,15 @@ class Settings:
     virtual_mic_source: str | None = "default"  # real mic mixed in: name, "default" or None
     virtual_mic_hear: bool = True  # also play the sounds on your headphones
     show_thumbnails: bool = False  # video thumbnails in YouTube search results
+    fade_all_hotkey: str = ""
+    fade_seconds: float = 1.0  # how long "Fade out all" takes
+    next_page_hotkey: str = ""
+    prev_page_hotkey: str = ""
+    ptt_enabled: bool = False  # hold a push-to-talk key while sounds play
+    ptt_key: str = ""  # combo string, e.g. "v" or "ctrl+kp_0"
+    ptt_release_delay: float = 0.3  # seconds to keep holding after the last sound ends
+    close_to_tray: bool = True  # closing the window keeps Slamdeck running in the tray
+    mic_passthrough_device: str | None = None  # input device mixed into the output, None = off
 
     @classmethod
     def from_dict(cls, d: dict) -> "Settings":
@@ -91,6 +118,7 @@ class Library:
     settings: Settings = field(default_factory=Settings)
     sounds: list[Sound] = field(default_factory=list)
     root: Path = field(default_factory=data_dir)
+    pages: list[str] = field(default_factory=lambda: [DEFAULT_PAGE])
 
     @property
     def sounds_dir(self) -> Path:
@@ -110,8 +138,9 @@ class Library:
         """Name of whatever already uses this combo, or None."""
         if not combo:
             return None
-        if self.settings.stop_all_hotkey == combo and ignore_id != "__stop_all__":
-            return "Stop all"
+        for bid, (attr, label) in APP_HOTKEYS.items():
+            if getattr(self.settings, attr) == combo and ignore_id != bid:
+                return label
         for s in self.sounds:
             if s.hotkey == combo and s.id != ignore_id:
                 return s.name
@@ -124,13 +153,55 @@ class Library:
             raw = json.loads(lib.path.read_text(encoding="utf-8"))
             lib.settings = Settings.from_dict(raw.get("settings", {}))
             lib.sounds = [Sound.from_dict(d) for d in raw.get("sounds", [])]
+            lib.pages = [p for p in raw.get("pages", []) if isinstance(p, str)]
+        lib.fix_pages()
         return lib
+
+    def fix_pages(self) -> None:
+        """At least one page, no duplicates, and every sound on an existing page."""
+        pages = []
+        for p in self.pages:
+            if p and p not in pages:
+                pages.append(p)
+        for s in self.sounds:
+            if not s.page:
+                s.page = pages[0] if pages else DEFAULT_PAGE
+            if s.page not in pages:
+                pages.append(s.page)
+        self.pages = pages or [DEFAULT_PAGE]
+
+    def page_sounds(self, page: str) -> list[Sound]:
+        return [s for s in self.sounds if s.page == page]
+
+    def rename_page(self, old: str, new: str) -> None:
+        if not new or new in self.pages or old not in self.pages:
+            raise ValueError("That page name is empty or already used.")
+        self.pages[self.pages.index(old)] = new
+        for s in self.sounds:
+            if s.page == old:
+                s.page = new
+
+    def delete_page(self, page: str) -> list[Sound]:
+        """Remove a page; returns its sounds (the caller deletes or moves them)."""
+        if len(self.pages) <= 1:
+            raise ValueError("The last page can't be deleted.")
+        self.pages.remove(page)
+        return [s for s in self.sounds if s.page == page]
+
+    def reorder_page(self, page: str, ids: list[str]) -> None:
+        """Put the sounds of `page` in the order of `ids`, leaving other pages alone."""
+        rank = {sid: i for i, sid in enumerate(ids)}
+        on_page = sorted((s for s in self.sounds if s.page == page),
+                         key=lambda s: rank.get(s.id, len(rank)))
+        it = iter(on_page)
+        self.sounds = [next(it) if s.page == page else s for s in self.sounds]
 
     def save(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         data = {
             "version": 1,
             "settings": asdict(self.settings),
+            "pages": self.pages,
             "sounds": [asdict(s) for s in self.sounds],
         }
         tmp = self.path.with_suffix(".json.tmp")

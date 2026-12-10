@@ -1,3 +1,5 @@
+import pytest
+
 from slamdeck.config import Library, Settings, Sound
 
 
@@ -36,3 +38,42 @@ def test_update_mode_migration():
     assert Settings.from_dict({"check_updates": True}).update_mode == "ask"
     assert Settings.from_dict({"update_mode": "auto"}).update_mode == "auto"
     assert Settings.from_dict({"update_mode": "bogus"}).update_mode == "ask"
+
+
+def test_pages_roundtrip_and_fix(tmp_path):
+    lib = Library(root=tmp_path)
+    lib.pages = ["Memes", "Music"]
+    lib.sounds = [Sound(name="a", file="a", page="Memes"), Sound(name="b", file="b", page="Lost")]
+    lib.save()
+    loaded = Library.load(tmp_path)
+    assert loaded.pages == ["Memes", "Music", "Lost"]  # missing page recreated
+    assert [s.name for s in loaded.page_sounds("Memes")] == ["a"]
+
+
+def test_old_library_gets_main_page(tmp_path):
+    (tmp_path / "library.json").write_text('{"sounds": [{"name": "x", "file": "x.wav"}]}')
+    lib = Library.load(tmp_path)
+    assert lib.pages == ["Main"] and lib.sounds[0].page == "Main"
+    assert lib.sounds[0].effects == {} and lib.sounds[0].loop is False
+
+
+def test_rename_delete_reorder_pages(tmp_path):
+    lib = Library(root=tmp_path, pages=["A", "B"])
+    s1, s2, s3 = (Sound(name=n, file=n, page=p) for n, p in (("1", "A"), ("2", "B"), ("3", "A")))
+    lib.sounds = [s1, s2, s3]
+    lib.reorder_page("A", [s3.id, s1.id])
+    assert [s.name for s in lib.sounds] == ["3", "2", "1"]  # B's sound kept its slot
+    lib.rename_page("A", "C")
+    assert lib.pages == ["C", "B"] and s1.page == "C"
+    with pytest.raises(ValueError):
+        lib.rename_page("C", "B")
+    assert lib.delete_page("B") == [s2]
+    with pytest.raises(ValueError):
+        lib.delete_page("C")
+
+
+def test_app_hotkey_conflicts(tmp_path):
+    lib = Library(root=tmp_path)
+    lib.settings.fade_all_hotkey = "f9"
+    assert lib.find_hotkey_owner("f9") == "Fade out all"
+    assert lib.find_hotkey_owner("f9", ignore_id="__fade_all__") is None

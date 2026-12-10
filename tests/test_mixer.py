@@ -68,3 +68,88 @@ def test_stop():
     assert m.playing_keys() == {"b"}
     m.stop()
     assert m.playing_keys() == set()
+
+
+def test_loop_wraps_and_toggles():
+    m = Mixer()
+    data = np.arange(10, dtype=np.float32).repeat(2).reshape(10, 2)
+    assert m.play("a", data, loop=True, mode="overlap")
+    out = m.render(25)
+    assert np.allclose(out[10:20, 0], np.clip(np.arange(10), -1, 1))
+    assert m.is_playing("a")  # still going after 2.5 loops
+    assert m.play("a", data, loop=True, mode="overlap") is False  # second trigger stops it
+    assert not m.is_playing("a")
+
+
+def test_fade_out_ramps_then_stops():
+    from slamdeck.media import SAMPLE_RATE
+
+    m = Mixer()
+    m.play("a", np.full((SAMPLE_RATE, 2), 0.5, dtype=np.float32))
+    m.fade_out(0.01)  # 480 frames
+    out = m.render(600)
+    assert out[0, 0] == np.float32(0.5)
+    assert out[240, 0] < 0.3 and out[479, 0] < 0.01
+    assert np.all(out[480:] == 0)
+    assert not m.is_playing("a")
+
+
+def test_fade_out_one_sound_only():
+    m = Mixer()
+    m.play("a", clip(1000))
+    m.play("b", clip(1000))
+    m.fade_out(0.001, "a")
+    m.render(100)
+    assert m.playing_keys() == {"b"}
+
+
+def test_mic_buffer_primes_drains_and_caps():
+    from slamdeck.audio import MicBuffer
+
+    buf = MicBuffer(target=100)
+    buf.write(np.ones((50, 1), dtype=np.float32))
+    assert np.all(buf.read(10) == 0)  # not enough cushion yet
+    buf.write(np.ones((60, 1), dtype=np.float32))  # mono becomes stereo
+    out = buf.read(10)
+    assert out.shape == (10, 2) and np.all(out == 1)
+    buf.write(np.ones((1000, 2), dtype=np.float32))
+    assert buf.queued == 100  # too far ahead: trimmed back to the target
+
+
+def test_mic_is_mixed_after_master():
+    from slamdeck.audio import MicBuffer
+
+    m = Mixer()
+    m.master = 0.0
+    m.mic = MicBuffer(target=10)
+    m.mic.write(np.full((10, 2), 0.25, dtype=np.float32))
+    assert np.allclose(m.render(10), 0.25)
+
+
+class _FakeDefault:
+    hostapi = 1
+
+
+class _FakeSD:
+    default = _FakeDefault()
+
+    @staticmethod
+    def query_devices():
+        return [
+            {"name": "Speakers", "hostapi": 0, "max_output_channels": 2, "max_input_channels": 0},
+            {"name": "Speakers", "hostapi": 1, "max_output_channels": 2, "max_input_channels": 0},
+            {"name": "Mic", "hostapi": 1, "max_output_channels": 0, "max_input_channels": 1},
+        ]
+
+
+def test_device_lookup_sticks_to_default_hostapi():
+    import pytest
+
+    from slamdeck.audio import _devices, resolve_device
+
+    assert _devices(_FakeSD, "output") == [(1, "Speakers")]
+    assert resolve_device(_FakeSD, "Speakers", "output") == 1
+    assert resolve_device(_FakeSD, "Mic", "input") == 2
+    assert resolve_device(_FakeSD, None, "output") is None
+    with pytest.raises(ValueError):
+        resolve_device(_FakeSD, "Gone", "output")
