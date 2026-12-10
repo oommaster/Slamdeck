@@ -34,6 +34,23 @@ Sink Input #102
 Sink Input #103
 \tProperties:
 \t\tapplication.process.id = "42420"
+Sink Input #104
+\tDriver: PipeWire
+\tClient: 77
+\tSink: 9
+\tProperties:
+\t\tapplication.name = "PipeWire ALSA [python3.12]"
+\t\tnode.name = "alsa_playback.python3.12"
+"""
+
+CLIENTS = """Client #76
+\tProperties:
+\t\tapplication.process.id = "2222"
+Client #77
+\tDriver: PipeWire
+\tProperties:
+\t\tpipewire.sec.pid = "4242"
+\t\tapplication.process.id = "4242"
 """
 
 
@@ -44,8 +61,32 @@ def test_parse_sources_skips_monitors_and_own():
 
 
 def test_parse_sink_inputs_for_pid():
-    assert vm.parse_sink_inputs_for_pid(SINK_INPUTS, 4242) == [102]
+    assert vm.parse_sink_inputs_for_pid(SINK_INPUTS, 4242) == [(102, None)]
     assert vm.parse_sink_inputs_for_pid(SINK_INPUTS, 1) == []
+
+
+def test_parse_sink_inputs_matches_on_client_pid():
+    # PortAudio/ALSA streams on PipeWire carry the process id only on their client.
+    clients = vm.parse_clients_for_pid(CLIENTS, 4242)
+    assert clients == {77}
+    assert vm.parse_sink_inputs_for_pid(SINK_INPUTS, 4242, clients) == [(102, None), (104, 9)]
+
+
+def test_parse_sink_index():
+    text = "53\talsa_output.x\tPipeWire\ts32le 2ch 48000Hz\tRUNNING\n9\tslamdeck_fx\tPipeWire\tfloat32le\tIDLE\n"
+    assert vm.parse_sink_index(text, "slamdeck_fx") == 9
+    assert vm.parse_sink_index(text, "nope") is None
+
+
+def test_set_stream_target(monkeypatch):
+    monkeypatch.setattr(vm, "_ORIGINAL_ENV", {"PIPEWIRE_NODE": None, "PULSE_SINK": "mine"})
+    monkeypatch.delenv("PIPEWIRE_NODE", raising=False)
+    monkeypatch.setenv("PULSE_SINK", "mine")
+    vm.set_stream_target(vm.FX_SINK)
+    assert vm.os.environ["PIPEWIRE_NODE"] == vm.os.environ["PULSE_SINK"] == "slamdeck_fx"
+    vm.set_stream_target(None)
+    assert "PIPEWIRE_NODE" not in vm.os.environ
+    assert vm.os.environ["PULSE_SINK"] == "mine"
 
 
 def test_parse_own_modules():
@@ -56,15 +97,24 @@ def test_parse_own_modules():
 
 
 class FakePactl:
-    def __init__(self, fail_on=None):
+    def __init__(self, fail_on=None, default_source="alsa_input.usb-Blue_Yeti-00.analog-stereo"):
         self.calls = []
         self.next_id = 100
         self.fail_on = fail_on
+        self.default_source = default_source
 
     def __call__(self, *args):
         self.calls.append(args)
         if args[:1] == ("get-default-source",):
-            return "alsa_input.usb-Blue_Yeti-00.analog-stereo\n"
+            return self.default_source + "\n"
+        if args[:2] == ("list", "sources"):
+            return SOURCES
+        if args[:2] == ("list", "clients"):
+            return CLIENTS
+        if args[:2] == ("list", "sink-inputs"):
+            return SINK_INPUTS
+        if args[:3] == ("list", "short", "sinks"):
+            return "9\tslamdeck_fx\tPipeWire\tfloat32le 2ch 48000Hz\tIDLE\n"
         if args[:1] == ("get-default-sink",):
             return "alsa_output.headphones\n"
         if args[:3] == ("list", "short", "modules"):
@@ -112,3 +162,22 @@ def test_setup_failure_cleans_up(monkeypatch):
         mic.setup("default", hear_sounds=True)
     assert not mic.active
     assert sorted(c[1] for c in fake.calls if c[0] == "unload-module") == ["101", "102"]
+
+
+def test_setup_when_default_source_is_our_own_mic(monkeypatch):
+    # e.g. the system remembered Slamdeck-Microphone as the default input
+    fake = FakePactl(default_source="slamdeck_mic")
+    monkeypatch.setattr(vm, "_pactl", fake)
+    mic = vm.VirtualMic()
+    mic.setup("default", hear_sounds=False)
+    loads = [c[1:] for c in fake.calls if c[0] == "load-module"]
+    assert ("source=alsa_input.usb-Blue_Yeti-00.analog-stereo", "sink=slamdeck_mix") == loads[4][1:3]
+
+
+def test_route_own_streams_moves_only_streams_elsewhere(monkeypatch):
+    fake = FakePactl()
+    monkeypatch.setattr(vm, "_pactl", fake)
+    monkeypatch.setattr(vm.os, "getpid", lambda: 4242)
+    assert vm.VirtualMic().route_own_streams() == 2
+    # 104 already plays into slamdeck_fx (sink 9); only 102 needs moving
+    assert [c for c in fake.calls if c[0] == "move-sink-input"] == [("move-sink-input", "102", "slamdeck_fx")]

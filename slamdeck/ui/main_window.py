@@ -133,8 +133,10 @@ class MainWindow(QMainWindow):
             else:
                 self.vmic.teardown()  # also clears leftovers from a crash
 
+        # Open our stream straight into the virtual mic's sound sink (or back to normal).
+        virtualmic.set_stream_target(virtualmic.FX_SINK if use_vmic else None)
         if use_vmic:
-            devices = [None]  # one stream, moved into the virtual mic below
+            devices = [None]  # one stream, on the default device, which the target redirects
         else:
             devices = [s.output_device]
             if s.monitor_device:

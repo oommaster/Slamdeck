@@ -7,6 +7,12 @@
 
 Sounds and your mic both reach the virtual microphone, but only the sounds come back to
 your headphones, so you don't hear yourself. Everything is removed when Slamdeck closes.
+
+Slamdeck's own stream is opened straight into Slamdeck-Sounds by setting PIPEWIRE_NODE
+(PipeWire's ALSA plugin) and PULSE_SINK (libpulse) before the stream opens: moving it
+afterwards is unreliable, because a PortAudio/ALSA stream on PipeWire carries its process
+id only on its client, and a manual move is remembered by the session manager for every
+stream with the same application name.
 """
 
 from __future__ import annotations
@@ -21,6 +27,9 @@ FX_SINK = "slamdeck_fx"
 MIX_SINK = "slamdeck_mix"
 MIC_SOURCE = "slamdeck_mic"
 MIC_LABEL = "Slamdeck-Microphone"
+
+_TARGET_VARS = ("PIPEWIRE_NODE", "PULSE_SINK")
+_ORIGINAL_ENV = {k: os.environ.get(k) for k in _TARGET_VARS}
 
 
 class VirtualMicError(Exception):
@@ -67,13 +76,42 @@ def parse_sources(text: str) -> list[tuple[str, str]]:
     return result
 
 
-def parse_sink_inputs_for_pid(text: str, pid: int) -> list[int]:
-    """Ids of the playback streams (sink inputs) that belong to process `pid`."""
-    ids = []
-    for m in re.finditer(r"^Sink Input #(\d+)(.*?)(?=^Sink Input #|\Z)", text, re.M | re.S):
-        if re.search(rf'application\.process\.id = "{pid}"', m.group(2)):
-            ids.append(int(m.group(1)))
-    return ids
+def _blocks(text: str, header: str) -> list[tuple[int, str]]:
+    return [(int(m.group(1)), m.group(2)) for m in
+            re.finditer(rf"^{header} #(\d+)(.*?)(?=^{header} #|\Z)", text, re.M | re.S)]
+
+
+def _has_pid(block: str, pid: int) -> bool:
+    return re.search(rf'(application\.process\.id|pipewire\.sec\.pid) = "{pid}"', block) is not None
+
+
+def parse_clients_for_pid(text: str, pid: int) -> set[int]:
+    """Ids of the clients (`pactl list clients`) that belong to process `pid`."""
+    return {cid for cid, block in _blocks(text, "Client") if _has_pid(block, pid)}
+
+
+def parse_sink_inputs_for_pid(text: str, pid: int, clients: set[int] = frozenset()) -> list[tuple[int, int | None]]:
+    """(id, sink index) of the playback streams (sink inputs) that belong to process `pid`.
+
+    A stream matches on its own process id or on its client's: under PipeWire, streams
+    from PortAudio/ALSA have the process id only on the client.
+    """
+    result = []
+    for sid, block in _blocks(text, "Sink Input"):
+        client = re.search(r"^\s*Client:\s*(\d+)", block, re.M)
+        if _has_pid(block, pid) or (client and int(client.group(1)) in clients):
+            sink = re.search(r"^\s*Sink:\s*(\d+)", block, re.M)
+            result.append((sid, int(sink.group(1)) if sink else None))
+    return result
+
+
+def parse_sink_index(text: str, name: str) -> int | None:
+    """Index of sink `name` in `pactl list short sinks`."""
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[1] == name:
+            return int(parts[0])
+    return None
 
 
 def parse_own_modules(text: str) -> list[int]:
@@ -100,6 +138,19 @@ def default_sink() -> str:
     return _pactl("get-default-sink").strip()
 
 
+def set_stream_target(sink: str | None) -> None:
+    """Make audio streams this process opens from now on start in `sink` (None: the default).
+
+    Call before opening the stream.
+    """
+    for key in _TARGET_VARS:
+        value = sink if sink else _ORIGINAL_ENV[key]
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
+
 class VirtualMic:
     def __init__(self) -> None:
         self.modules: list[int] = []
@@ -117,6 +168,10 @@ class VirtualMic:
         # Resolve defaults before adding devices, in case the system switches to them.
         if mic == "default":
             mic = default_source()
+            if mic.startswith("slamdeck_"):
+                # Our mic left over as the default: use a real one instead.
+                mics = list_microphones()
+                mic = mics[0][0] if mics else None
         if mic and mic.startswith("slamdeck_"):
             mic = None  # never feed the virtual mic into itself
         headphones = default_sink() if hear_sounds else None
@@ -143,11 +198,19 @@ class VirtualMic:
             raise
 
     def route_own_streams(self) -> int:
-        """Move this process's playback streams into the Slamdeck-Sounds sink."""
-        ids = parse_sink_inputs_for_pid(_pactl("list", "sink-inputs"), os.getpid())
-        for i in ids:
-            _pactl("move-sink-input", str(i), FX_SINK)
-        return len(ids)
+        """Make sure this process's playback streams play into Slamdeck-Sounds.
+
+        They normally start there (see set_stream_target); any that don't are moved.
+        Returns how many streams were found.
+        """
+        pid = os.getpid()
+        clients = parse_clients_for_pid(_pactl("list", "clients"), pid)
+        streams = parse_sink_inputs_for_pid(_pactl("list", "sink-inputs"), pid, clients)
+        fx = parse_sink_index(_pactl("list", "short", "sinks"), FX_SINK)
+        for sid, sink in streams:
+            if fx is None or sink != fx:
+                _pactl("move-sink-input", str(sid), FX_SINK)
+        return len(streams)
 
     def teardown(self) -> None:
         """Remove our devices, including leftovers from a previous crash."""
