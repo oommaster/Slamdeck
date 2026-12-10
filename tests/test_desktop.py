@@ -1,4 +1,10 @@
+import sys
+
+import pytest
+
 from slamdeck import desktop
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Linux app menus only")
 
 
 def test_add_remove_and_follow_moves(tmp_path, monkeypatch):
