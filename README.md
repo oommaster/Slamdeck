@@ -5,7 +5,7 @@ A soundboard for Linux and Windows.
 - **YouTube search and downloads**: search YouTube from inside the app (title, channel, length, views), then double-click a result to download its audio into your board. You can also paste a link; links from most other sites work too (uses yt-dlp). Videos over 20 minutes ask for confirmation first. Video thumbnails can be shown in the results. They're off by default; turn them on with the Thumbnails checkbox in the search window or in Options → YouTube.
 - **Trimming**: drag start/end markers on the waveform and preview the result. Trimming is non-destructive, so the original file is kept and you can re-trim at any time.
 - **Global hotkeys**: bind any key or key combo (`F5`, `Ctrl+Shift+A`, `Alt+Num1`, …) to a sound. Numpad keys count as separate keys from the number row. Hotkeys work while the app is in the background.
-- **Volume boost**: each sound and the master volume go up to 1000%. Anything over 100% can distort loud sounds.
+- **Volume boost**: each sound and the master volume go up to 5000%. Drag the slider (100% is the middle) or type an exact value in the box next to it. Over 100% clips loud sounds into distortion. Past about 1000% it mostly gets more distorted rather than louder, because digital audio has a hard ceiling.
 - **Options**:
   - What happens when a sound that is already playing is triggered again:
     - **Overlap**: start another copy on top.
@@ -87,6 +87,7 @@ Layout:
 | `slamdeck/hotkeys.py` | global key listener, combo recording and matching |
 | `slamdeck/downloader.py` | yt-dlp search and download in background threads |
 | `slamdeck/virtualmic.py` | Linux virtual microphone (pactl null sinks and loopbacks) |
+| `slamdeck/volume.py` | the 0-5000% volume slider scale |
 | `slamdeck/updater.py` | self-update (git pull) and yt-dlp updates |
 | `slamdeck/tasks.py` | helpers for running work on background threads |
 | `slamdeck/ui/` | main window, dialogs, waveform and hotkey widgets |

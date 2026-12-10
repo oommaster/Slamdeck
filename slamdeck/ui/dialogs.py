@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
-    QRadioButton, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QRadioButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from slamdeck import virtualmic
@@ -17,20 +17,9 @@ from slamdeck.config import PLAY_MODES, UPDATE_MODES, Library, Settings, Sound
 from slamdeck.hotkeys import HotkeyManager
 from slamdeck.media import clamp_range, duration, prepare_clip
 from slamdeck.updater import current_version
-from slamdeck.ui.widgets import HotkeyEdit, WaveformWidget
+from slamdeck.ui.widgets import HotkeyEdit, VolumeControl, WaveformWidget
 
 PREVIEW_KEY = "__preview__"
-MAX_VOLUME_PERCENT = 1000  # volume sliders can boost up to 10x (loud sounds will distort)
-
-
-def _volume_slider(value: float) -> QSlider:
-    s = QSlider(Qt.Horizontal)
-    s.setRange(0, MAX_VOLUME_PERCENT)
-    s.setTickPosition(QSlider.TicksBelow)
-    s.setTickInterval(100)
-    s.setPageStep(10)
-    s.setValue(int(round(value * 100)))
-    return s
 
 
 class SoundDialog(QDialog):
@@ -66,8 +55,7 @@ class SoundDialog(QDialog):
 
         self.preview_btn = QPushButton("▶ Preview")
         self.reset_btn = QPushButton("Reset trim")
-        self.volume = _volume_slider(sound.volume)
-        self.volume_label = QLabel()
+        self.volume = VolumeControl(sound.volume)
         self.hotkey = HotkeyEdit(hotkeys, sound.hotkey)
 
         trim_row = QHBoxLayout()
@@ -79,13 +67,10 @@ class SoundDialog(QDialog):
         trim_row.addWidget(self.reset_btn)
         trim_row.addWidget(self.preview_btn)
 
-        vol_row = QHBoxLayout()
-        vol_row.addWidget(self.volume, 1)
-        vol_row.addWidget(self.volume_label)
 
         form = QFormLayout()
         form.addRow("Name", self.name_edit)
-        form.addRow("Volume", vol_row)
+        form.addRow("Volume", self.volume)
         form.addRow("Hotkey", self.hotkey)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -104,7 +89,6 @@ class SoundDialog(QDialog):
         self.end_spin.valueChanged.connect(self._from_spins)
         self.reset_btn.clicked.connect(lambda: self._set_range(0.0, total))
         self.preview_btn.clicked.connect(self._toggle_preview)
-        self.volume.valueChanged.connect(self._update_labels)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -133,14 +117,13 @@ class SoundDialog(QDialog):
 
     def _update_labels(self) -> None:
         self.length_label.setText(f"Length {self.end_spin.value() - self.start_spin.value():.2f} s")
-        self.volume_label.setText(f"{self.volume.value()}%")
 
     def _toggle_preview(self) -> None:
         if PREVIEW_KEY in self.engine.playing_keys():
             self.engine.stop(PREVIEW_KEY)
             return
         clip = prepare_clip(self.data, self.start_spin.value(), self.end_spin.value())
-        self.engine.play(PREVIEW_KEY, clip, self.volume.value() / 100, "restart")
+        self.engine.play(PREVIEW_KEY, clip, self.volume.gain(), "restart")
 
     def _tick(self) -> None:
         pos = self.engine.position(PREVIEW_KEY)
@@ -158,7 +141,7 @@ class SoundDialog(QDialog):
         s.start = round(self.start_spin.value(), 3)
         end = round(self.end_spin.value(), 3)
         s.end = None if end >= duration(self.data) - 0.001 else end
-        s.volume = self.volume.value() / 100
+        s.volume = self.volume.gain()
         s.hotkey = combo
         self.accept()
 
@@ -191,12 +174,7 @@ class SettingsDialog(QDialog):
         self.max_voices = QSpinBox()
         self.max_voices.setRange(1, 256)
         self.max_voices.setValue(settings.max_voices)
-        self.master = _volume_slider(settings.master_volume)
-        self.master_label = QLabel(f"{self.master.value()}%")
-        self.master.valueChanged.connect(lambda v: self.master_label.setText(f"{v}%"))
-        master_row = QHBoxLayout()
-        master_row.addWidget(self.master, 1)
-        master_row.addWidget(self.master_label)
+        self.master = VolumeControl(settings.master_volume)
 
         self.buffer = QComboBox()
         for key, label in (("small", "Small - lowest delay"), ("normal", "Normal"),
@@ -211,7 +189,7 @@ class SettingsDialog(QDialog):
 
         form = QFormLayout()
         form.addRow("Max sounds at once", self.max_voices)
-        form.addRow("Master volume", master_row)
+        form.addRow("Master volume", self.master)
         form.addRow("Audio buffer", self.buffer)
         form.addRow("Output device", self.output)
         form.addRow("Also play on", self.monitor)
@@ -369,7 +347,7 @@ class SettingsDialog(QDialog):
         checked = self.mode_group.checkedButton()
         s.play_mode = checked.property("mode") if checked else "overlap"
         s.max_voices = self.max_voices.value()
-        s.master_volume = self.master.value() / 100
+        s.master_volume = self.master.gain()
         s.output_device = self.output.currentData()
         s.monitor_device = self.monitor.currentData()
         s.stop_all_hotkey = combo

@@ -5,10 +5,13 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QSpinBox, QWidget
 
 from slamdeck.hotkeys import HotkeyManager, display_combo
 from slamdeck.media import duration, peaks
+from slamdeck.volume import (
+    MAX_VOLUME_PERCENT, SLIDER_STEPS, percent_to_slider, slider_to_percent,
+)
 
 
 class WaveformWidget(QWidget):
@@ -178,3 +181,58 @@ class HotkeyEdit(QWidget):
         if self._recording:
             self._stop_recording()
         super().hideEvent(e)
+
+
+class VolumeControl(QWidget):
+    """A volume slider plus a box to type an exact percentage (up to MAX_VOLUME_PERCENT).
+
+    Over 100% boosts the sound; loud sounds then clip, which distorts them.
+    """
+
+    changed = Signal(float)  # gain, 1.0 = 100%
+
+    def __init__(self, gain: float = 1.0, parent=None):
+        super().__init__(parent)
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setRange(0, SLIDER_STEPS)
+        self.slider.setTickPosition(QSlider.TicksBelow)
+        self.slider.setTickInterval(250)  # ticks at 100% and 1000%
+        self.slider.setPageStep(25)
+        self.slider.setToolTip("Middle = 100%. The right half boosts (and distorts) the sound.")
+        self.box = QSpinBox()
+        self.box.setRange(0, MAX_VOLUME_PERCENT)
+        self.box.setSuffix("%")
+        self.box.setSingleStep(10)
+        self.box.setKeyboardTracking(False)  # apply typed values on Enter / leaving the box
+        self.box.setMinimumWidth(80)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.slider, 1)
+        lay.addWidget(self.box)
+        self.slider.valueChanged.connect(self._from_slider)
+        self.box.valueChanged.connect(self._from_box)
+        self.set_gain(gain)
+
+    def gain(self) -> float:
+        return self.box.value() / 100
+
+    def set_gain(self, gain: float) -> None:
+        percent = int(round(min(max(gain, 0.0), MAX_VOLUME_PERCENT / 100) * 100))
+        self.box.blockSignals(True)
+        self.slider.blockSignals(True)
+        self.box.setValue(percent)
+        self.slider.setValue(percent_to_slider(percent))
+        self.box.blockSignals(False)
+        self.slider.blockSignals(False)
+
+    def _from_slider(self, pos: int) -> None:
+        self.box.blockSignals(True)
+        self.box.setValue(slider_to_percent(pos))
+        self.box.blockSignals(False)
+        self.changed.emit(self.gain())
+
+    def _from_box(self, percent: int) -> None:
+        self.slider.blockSignals(True)
+        self.slider.setValue(percent_to_slider(percent))
+        self.slider.blockSignals(False)
+        self.changed.emit(self.gain())
