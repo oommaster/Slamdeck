@@ -1,3 +1,4 @@
+import sys
 import subprocess
 from pathlib import Path
 
@@ -141,4 +142,6 @@ def test_release_update_picks_appimage(tmp_path):
     assert target.read_bytes() == b"old" and not new.exists()
     new.write_bytes(b"x" * 2_000_000)
     replace_appimage(new, target)
-    assert target.stat().st_size == 2_000_000 and target.stat().st_mode & 0o111
+    assert target.stat().st_size == 2_000_000
+    if sys.platform != "win32":  # no executable bit on Windows
+        assert target.stat().st_mode & 0o111
