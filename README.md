@@ -44,7 +44,7 @@ A soundboard for Linux and Windows.
 
 **Windows:** download `Slamdeck-…-setup.exe` from the [latest release](https://github.com/oommaster/Slamdeck/releases/latest) and run it. No admin rights are needed. The installer isn't code-signed, so if Windows SmartScreen warns you, click "More info" → "Run anyway". Updates install themselves.
 
-**Linux, easiest:** download `Slamdeck-…-x86_64.AppImage` from the [latest release](https://github.com/oommaster/Slamdeck/releases/latest), then run `chmod +x Slamdeck-*.AppImage` and start it. On first run it offers to install the optional system tools it's missing (for the virtual mic and text to speech). It updates itself. Global hotkeys need an X11 session, or XWayland.
+**Linux, easiest:** download `Slamdeck-…-x86_64.AppImage` from the [latest release](https://github.com/oommaster/Slamdeck/releases/latest), then right-click it → Properties → "Allow executing as program" (or run `chmod +x` on it) and double-click it. On first run it offers to add itself to your app menu and to install the optional system tools it's missing (for the virtual mic and text to speech). It updates itself. Global hotkeys need an X11 session, or XWayland.
 
 **Linux, from source:**
 

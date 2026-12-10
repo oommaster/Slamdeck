@@ -4,6 +4,7 @@ Skipped where Qt can't draw (e.g. no libEGL); there's no sound card needed: the 
 engine is a mixer that the test advances by hand.
 """
 import json
+import sys
 import time
 import urllib.request
 import wave
@@ -148,6 +149,14 @@ def test_main_window_features(tmp_path, monkeypatch):
     from slamdeck import sysdeps
     from slamdeck.ui.deps_dialog import DepsDialog
     x = DepsDialog(list(sysdeps.COMPONENTS), win); x.show(); app.processEvents(); x.reject()
+    # AppImage menu: the settings button adds and removes the entry.
+    monkeypatch.setenv("APPIMAGE", str(tmp_path / "Slamdeck.AppImage"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    from slamdeck import desktop
+    if sys.platform == "linux":
+        sd = SettingsDialog(lib.settings, lib, hk, win, on_check_updates=lambda: None)
+        sd.menu_btn.click(); assert desktop.is_added()
+        sd.menu_btn.click(); assert not desktop.is_added(); sd.reject()
     win.quit_app()
     win.remote.stop()
     win.deleteLater()

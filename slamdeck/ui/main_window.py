@@ -188,7 +188,7 @@ class MainWindow(QMainWindow):
         if hotkeys.error:
             self.statusBar().showMessage(f"Global hotkeys unavailable: {hotkeys.error}")
         QTimer.singleShot(1500, self._startup_updates)
-        QTimer.singleShot(800, self._offer_system_tools)
+        QTimer.singleShot(800, self._first_run_offers)
 
     # ---- library / audio -------------------------------------------------
     def _load_all(self) -> None:
@@ -954,6 +954,33 @@ class MainWindow(QMainWindow):
     def quit_app(self) -> None:
         self._quitting = True
         self.close()
+
+    def _first_run_offers(self) -> None:
+        self._offer_app_menu()
+        self._offer_system_tools()
+
+    def _offer_app_menu(self) -> None:
+        """AppImage: offer once to add Slamdeck to the app menu; follow the file if moved."""
+        from slamdeck import desktop
+
+        if not desktop.appimage():
+            return
+        s = self.library.settings
+        try:
+            desktop.refresh_if_moved()
+            if s.menu_asked or desktop.is_added() or not self.isVisible():
+                return
+            s.menu_asked = True
+            self.library.save()
+            answer = QMessageBox.question(
+                self, "Add to app menu",
+                "Add Slamdeck to your app menu, so you can start it like any other app?\n\n"
+                "(You can change this later in Options → General.)")
+            if answer == QMessageBox.Yes:
+                desktop.add()
+                self.statusBar().showMessage("Added Slamdeck to the app menu.", 8000)
+        except (OSError, RuntimeError) as exc:
+            self.statusBar().showMessage(f"Couldn't add Slamdeck to the menu: {exc}", 10000)
 
     def _offer_system_tools(self) -> None:
         """Linux: offer to install the tools optional features need (once, unless asked)."""

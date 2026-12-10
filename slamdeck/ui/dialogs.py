@@ -533,14 +533,38 @@ class SettingsDialog(QDialog):
                                  "tray icon's menu. (Some Linux desktops have no tray; then "
                                  "closing quits.)"))
         if sys.platform == "linux":
+            from slamdeck import desktop
+
             tools = QPushButton("Check optional system tools…")
             tools.clicked.connect(self._check_tools)
             row = QHBoxLayout()
             row.addWidget(tools)
+            if desktop.appimage():
+                self.menu_btn = QPushButton()
+                self.menu_btn.clicked.connect(self._toggle_app_menu)
+                self._show_menu_state()
+                row.addWidget(self.menu_btn)
             row.addStretch(1)
             lay.addLayout(row)
         lay.addStretch(1)
         return tab
+
+    def _show_menu_state(self) -> None:
+        from slamdeck import desktop
+
+        self.menu_btn.setText("Remove from app menu" if desktop.is_added() else "Add to app menu")
+
+    def _toggle_app_menu(self) -> None:
+        from slamdeck import desktop
+
+        try:
+            if desktop.is_added():
+                desktop.remove()
+            else:
+                desktop.add()
+        except (OSError, RuntimeError) as exc:
+            QMessageBox.warning(self, "App menu", str(exc))
+        self._show_menu_state()
 
     def _check_tools(self) -> None:
         from slamdeck import sysdeps
