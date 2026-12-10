@@ -20,11 +20,15 @@ from slamdeck.updater import current_version
 from slamdeck.ui.widgets import HotkeyEdit, WaveformWidget
 
 PREVIEW_KEY = "__preview__"
+MAX_VOLUME_PERCENT = 1000  # volume sliders can boost up to 10x (loud sounds will distort)
 
 
 def _volume_slider(value: float) -> QSlider:
     s = QSlider(Qt.Horizontal)
-    s.setRange(0, 200)
+    s.setRange(0, MAX_VOLUME_PERCENT)
+    s.setTickPosition(QSlider.TicksBelow)
+    s.setTickInterval(100)
+    s.setPageStep(10)
     s.setValue(int(round(value * 100)))
     return s
 

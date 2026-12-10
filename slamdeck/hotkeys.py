@@ -21,6 +21,8 @@ _DISPLAY = {
     "backspace": "Backspace", "delete": "Del", "insert": "Ins", "home": "Home",
     "end": "End", "page_up": "PgUp", "page_down": "PgDn", "up": "Up", "down": "Down",
     "left": "Left", "right": "Right",
+    "kp_add": "Num+", "kp_sub": "Num-", "kp_mul": "Num*", "kp_div": "Num/",
+    "kp_dec": "Num.", "kp_enter": "NumEnter", "kp_equal": "Num=",
 }
 
 
@@ -55,11 +57,39 @@ def display_combo(combo: str) -> str:
 # X11 keypad keysyms -> token, so numpad keys stay distinct from the top-row digits.
 _X11_KEYPAD = {0xFFB0 + i: f"kp_{i}" for i in range(10)}
 _X11_KEYPAD.update({0xFFAA: "kp_mul", 0xFFAB: "kp_add", 0xFFAD: "kp_sub",
-                    0xFFAE: "kp_dec", 0xFFAF: "kp_div", 0xFF8D: "kp_enter"})
+                    0xFFAE: "kp_dec", 0xFFAC: "kp_dec", 0xFFAF: "kp_div",
+                    0xFF8D: "kp_enter", 0xFFBD: "kp_equal"})
 # Windows virtual-key codes for the keypad.
 _WIN_KEYPAD = {0x60 + i: f"kp_{i}" for i in range(10)}
 _WIN_KEYPAD.update({0x6A: "kp_mul", 0x6B: "kp_add", 0x6D: "kp_sub",
                     0x6E: "kp_dec", 0x6F: "kp_div"})
+
+
+def keypad_aware_listener(base, keycode_cls=None):
+    """Wrap pynput's X11 listener so numpad keys stay distinct from the top row.
+
+    pynput's X11 backend turns numpad 1 into a plain "1", and with NumLock off into
+    the same End key as the real one. This looks at the physical key first: if its
+    NumLock-on symbol is a keypad symbol, it is reported as that keypad key, which
+    key_token() turns into "kp_1" etc. NumLock on or off gives the same result.
+    """
+    if not (hasattr(base, "_event_to_key") and hasattr(base, "_keycode_to_keysym")):
+        return base  # not the X11 backend (e.g. uinput): leave it alone
+
+    if keycode_cls is None:
+        from pynput.keyboard import KeyCode as keycode_cls
+
+    class KeypadListener(base):
+        def _event_to_key(self, display, event):
+            try:
+                keysym = self._keycode_to_keysym(display, event.detail, 1)
+                if keysym in _X11_KEYPAD:
+                    return keycode_cls.from_vk(keysym)
+            except Exception:
+                pass
+            return super()._event_to_key(display, event)
+
+    return KeypadListener
 
 
 def key_token(key) -> str | None:
@@ -118,7 +148,10 @@ class HotkeyManager(QObject):
         try:
             from pynput import keyboard
 
-            self._listener = keyboard.Listener(on_press=self._on_press, on_release=self._on_release)
+            listener_cls = keyboard.Listener
+            if sys.platform.startswith("linux"):
+                listener_cls = keypad_aware_listener(listener_cls)
+            self._listener = listener_cls(on_press=self._on_press, on_release=self._on_release)
             self._listener.daemon = True
             self._listener.start()
             return True

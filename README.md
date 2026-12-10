@@ -4,7 +4,8 @@ A soundboard for Linux and Windows.
 
 - **YouTube search and downloads**: search YouTube from inside the app (title, channel, length, views), then double-click a result to download its audio into your board. You can also paste a link; links from most other sites work too (uses yt-dlp). Videos over 20 minutes ask for confirmation first. Video thumbnails can be shown in the results. They're off by default; turn them on with the Thumbnails checkbox in the search window or in Options → YouTube.
 - **Trimming**: drag start/end markers on the waveform and preview the result. Trimming is non-destructive, so the original file is kept and you can re-trim at any time.
-- **Global hotkeys**: bind any key or key combo (`F5`, `Ctrl+Shift+A`, `Alt+Num1`, …) to a sound. Hotkeys work while the app is in the background.
+- **Global hotkeys**: bind any key or key combo (`F5`, `Ctrl+Shift+A`, `Alt+Num1`, …) to a sound. Numpad keys count as separate keys from the number row. Hotkeys work while the app is in the background.
+- **Volume boost**: each sound and the master volume go up to 1000%. Anything over 100% can distort loud sounds.
 - **Options**:
   - What happens when a sound that is already playing is triggered again:
     - **Overlap**: start another copy on top.
