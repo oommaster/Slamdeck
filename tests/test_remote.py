@@ -54,3 +54,9 @@ def test_actions(server):
 
 def test_new_token_is_random():
     assert len(new_token()) >= 16 and new_token() != new_token()
+
+
+def test_page_blocks_double_tap_zoom():
+    from slamdeck.remote import PAGE
+
+    assert "touch-action:manipulation" in PAGE and "maximum-scale=1" in PAGE

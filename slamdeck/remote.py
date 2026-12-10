@@ -146,10 +146,13 @@ class _Handler(BaseHTTPRequestHandler):
 
 PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Slamdeck</title>
 <style>
- body{margin:0;font-family:system-ui,sans-serif;background:#16181d;color:#eee}
+ html,body{touch-action:manipulation}
+ body{margin:0;font-family:system-ui,sans-serif;background:#16181d;color:#eee;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+ button{touch-action:manipulation}
  header{position:sticky;top:0;background:#16181d;padding:8px;display:flex;gap:6px;flex-wrap:wrap}
  header button{flex:1;min-width:70px;padding:12px;border:0;border-radius:8px;font-size:15px;color:#fff}
  #stop{background:#c62828}#fade{background:#ef6c00}#random{background:#6a1b9a}
@@ -201,6 +204,15 @@ function load() {
 document.getElementById("stop").onclick = () => api("/api/stop");
 document.getElementById("fade").onclick = () => api("/api/fade");
 document.getElementById("random").onclick = () => api("/api/random/" + encodeURIComponent(page || ""));
+// No zooming when tapping quickly or pinching (iOS ignores user-scalable=no).
+let lastTouch = 0;
+document.addEventListener("touchend", e => {
+  const now = Date.now();
+  if (now - lastTouch < 350) { e.preventDefault(); if (e.target.click) e.target.click(); }
+  lastTouch = now;
+}, {passive: false});
+document.addEventListener("gesturestart", e => e.preventDefault());
+document.addEventListener("dblclick", e => e.preventDefault());
 load(); setInterval(load, 15000);
 </script></body></html>
 """

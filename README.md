@@ -15,7 +15,7 @@ A soundboard for Linux and Windows.
 - **Share boards**: Board → Export saves a page, or all pages, as one `.slamdeck` file; Board → Import adds one, safely.
 - **Push-to-talk**: Slamdeck can hold your Discord push-to-talk key while a sound plays, so sounds get through when you aren't holding it.
 - **Mic passthrough**: Slamdeck can mix your mic into its output itself. This is how you get mic and sounds together on Windows with a virtual cable.
-- **Tray**: closing the window keeps Slamdeck running in the system tray, with hotkeys still working. Quit from the tray icon.
+- **Tray**: a tray icon for stop, fade, random and quit. Turn on "Closing the window keeps Slamdeck running in the tray" (Options → General, off by default) to keep it running in the background with hotkeys working.
 - **Queue**: right-click a sound → Add to queue, then press Play in the Queue panel (toolbar → Queue) to play them one after another.
 - **Random**: plays a random sound from the page (toolbar, Ctrl+Space, or a global hotkey).
 - **Favourites and recent**: star sounds from the right-click menu. The ★ and 🕘 buttons beside the search box show favourites and recently played sounds.

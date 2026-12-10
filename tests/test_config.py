@@ -77,3 +77,12 @@ def test_app_hotkey_conflicts(tmp_path):
     lib.settings.fade_all_hotkey = "f9"
     assert lib.find_hotkey_owner("f9") == "Fade out all"
     assert lib.find_hotkey_owner("f9", ignore_id="__fade_all__") is None
+
+
+def test_close_to_tray_off_by_default_and_migrated():
+    from slamdeck.config import Settings
+
+    assert Settings().close_to_tray is False
+    assert Settings.from_dict({"close_to_tray": True}).close_to_tray is False  # old default
+    s = Settings.from_dict({"close_to_tray": True, "settings_rev": 1})  # a real choice
+    assert s.close_to_tray is True and s.settings_rev == 1

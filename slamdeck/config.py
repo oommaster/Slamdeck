@@ -81,6 +81,9 @@ class Sound:
         return cls(**{k: v for k, v in d.items() if k in known})
 
 
+SETTINGS_REV = 1
+
+
 @dataclass
 class Settings:
     play_mode: str = "overlap"
@@ -104,7 +107,7 @@ class Settings:
     ptt_enabled: bool = False  # hold a push-to-talk key while sounds play
     ptt_key: str = ""  # combo string, e.g. "v" or "ctrl+kp_0"
     ptt_release_delay: float = 0.3  # seconds to keep holding after the last sound ends
-    close_to_tray: bool = True  # closing the window keeps Slamdeck running in the tray
+    close_to_tray: bool = False  # closing the window keeps Slamdeck running in the tray
     mic_passthrough_device: str | None = None  # input device mixed into the output, None = off
     random_hotkey: str = ""
     queue_hotkey: str = ""
@@ -118,6 +121,7 @@ class Settings:
     midi_port: str | None = None  # None = listen to every MIDI input
     backup_keep: int = 14  # daily library backups to keep
     deps_dont_ask: bool = False  # Linux: stop offering to install optional system tools
+    settings_rev: int = 0  # bumped when a saved default needs migrating (see from_dict)
     menu_asked: bool = False  # AppImage: we've offered to add it to the app menu
 
     @classmethod
@@ -125,6 +129,11 @@ class Settings:
         d = dict(d)
         if "update_mode" not in d and d.get("check_updates") is False:  # older setting
             d["update_mode"] = "off"
+        if d.get("settings_rev", 0) < 1:
+            # Close-to-tray used to be on by default; saved files from then hold that
+            # default rather than a choice, so start them with it off like new installs.
+            d["close_to_tray"] = False
+        d["settings_rev"] = SETTINGS_REV
         known = {f.name for f in fields(cls)}
         s = cls(**{k: v for k, v in d.items() if k in known})
         if s.play_mode not in PLAY_MODES:
