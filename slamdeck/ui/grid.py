@@ -22,9 +22,12 @@ def _text_color(bg: QColor) -> QColor:
     return QColor("#000000") if luminance > 150 else QColor("#ffffff")
 
 
+TILE_PIXELS = {"small": (130, 60), "medium": (170, 80), "large": (220, 110)}
+
+
 def tile_text(s: Sound, show_page: bool = False) -> str:
     title = f"{s.emoji} {s.name}".strip() if s.emoji else s.name
-    lines = [("🔁 " if s.loop else "") + title]
+    lines = [("★ " if s.favorite else "") + ("🔁 " if s.loop else "") + title]
     extra = []
     if s.hotkey:
         extra.append(f"[{display_combo(s.hotkey)}]")
@@ -48,7 +51,8 @@ class SoundGrid(QListWidget):
         self.setFlow(QListView.LeftToRight)
         self.setWrapping(True)
         self.setResizeMode(QListView.Adjust)
-        self.setGridSize(QSize(170, 80))
+        self._tile = TILE_PIXELS["medium"]
+        self.setGridSize(QSize(*self._tile))
         self.setUniformItemSizes(True)
         self.setWordWrap(True)
         self.setSpacing(4)
@@ -61,6 +65,12 @@ class SoundGrid(QListWidget):
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self._colors: dict[str, str] = {}
 
+    def set_tile_size(self, size: str) -> None:
+        self._tile = TILE_PIXELS.get(size, TILE_PIXELS["medium"])
+        self.setGridSize(QSize(*self._tile))
+        for i in range(self.count()):
+            self.item(i).setSizeHint(QSize(self._tile[0] - 8, self._tile[1] - 8))
+
     def set_reorderable(self, on: bool) -> None:
         self.setDragDropMode(QAbstractItemView.InternalMove if on else QAbstractItemView.DropOnly)
 
@@ -71,7 +81,7 @@ class SoundGrid(QListWidget):
             item = QListWidgetItem(tile_text(s, show_page))
             item.setData(Qt.UserRole, s.id)
             item.setTextAlignment(Qt.AlignCenter)
-            item.setSizeHint(QSize(162, 72))
+            item.setSizeHint(QSize(self._tile[0] - 8, self._tile[1] - 8))
             item.setToolTip(f"{s.name}\nPage: {s.page}")
             item.setFlags(item.flags() & ~Qt.ItemIsDropEnabled)  # drop between, not onto
             self._colors[s.id] = s.color

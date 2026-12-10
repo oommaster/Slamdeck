@@ -105,3 +105,18 @@ def test_real_local_commits_are_not_overwritten(repos):
     with pytest.raises(updater.UpdateError, match="own commits"):
         updater.check(install)
     assert (install / "mine.py").exists()
+
+
+def test_release_update():
+    from slamdeck.updater import parse_version, release_update
+
+    assert parse_version("v1.2.3") == (1, 2, 3) and parse_version("x") == ()
+    url = "https://github.com/oommaster/Slamdeck/releases/download/v0.3.0/Slamdeck-0.3.0-setup.exe"
+    rel = {"tag_name": "v0.3.0", "body": "## What's new\n- Thing one\n- Thing two",
+           "assets": [{"name": "Slamdeck-0.3.0-setup.exe", "browser_download_url": url}]}
+    info = release_update(rel, "0.2.0")
+    assert info.behind == 1 and info.installer_url == url and info.commits == ["Thing one", "Thing two"]
+    assert release_update(rel, "0.3.0").behind == 0  # same version
+    assert release_update(dict(rel, prerelease=True), "0.2.0").behind == 0
+    bad = dict(rel, assets=[{"name": "x-setup.exe", "browser_download_url": "https://evil.example/x-setup.exe"}])
+    assert release_update(bad, "0.2.0").behind == 0  # only installers from this repo

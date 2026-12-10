@@ -1,4 +1,8 @@
-"""Self-update for a git checkout install, plus keeping yt-dlp current.
+"""Self-update for a git checkout install or the Windows installer, plus keeping yt-dlp current.
+
+Installed with the Windows installer (a frozen build): updates come from GitHub
+Releases. The new installer is downloaded and run silently; it closes this copy,
+replaces it and starts the new one.
 
 Updating Slamdeck = `git pull --ff-only` in the folder it runs from, then installing any
 new dependencies. The package is installed in editable mode (`pip install -e .`), so the
@@ -9,14 +13,20 @@ launcher, which Windows keeps locked.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_DIR = Path(__file__).resolve().parent.parent
+FROZEN = bool(getattr(sys, "frozen", False))  # running from the Windows installer's build
+RELEASES_API = "https://api.github.com/repos/oommaster/Slamdeck/releases/latest"
+INSTALLER_SUFFIX = "-setup.exe"
 _NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
@@ -29,6 +39,8 @@ class UpdateInfo:
     behind: int = 0
     commits: list[str] = field(default_factory=list)  # subjects of the new commits, newest first
     deps_changed: bool = False
+    installer_url: str = ""  # frozen builds: the new installer to download
+    version: str = ""
 
 
 def _run(cmd: list[str], cwd: Path | None = None, timeout: int = 120) -> str:
@@ -65,8 +77,63 @@ def current_version(repo: Path = REPO_DIR) -> str:
         return __version__
 
 
+def parse_version(text: str) -> tuple[int, ...]:
+    """'v1.2.3' -> (1, 2, 3); anything unparsable -> ()."""
+    nums = re.findall(r"\d+", text.split("-")[0])
+    return tuple(int(n) for n in nums[:3])
+
+
+def release_update(release: dict, current: str) -> UpdateInfo:
+    """UpdateInfo from GitHub's latest-release JSON (behind=0 when not newer)."""
+    tag = release.get("tag_name", "")
+    if release.get("draft") or release.get("prerelease"):
+        return UpdateInfo()
+    if not parse_version(tag) or parse_version(tag) <= parse_version(current):
+        return UpdateInfo()
+    url = next((a.get("browser_download_url", "") for a in release.get("assets", [])
+                if a.get("name", "").endswith(INSTALLER_SUFFIX)), "")
+    if not url.startswith("https://github.com/oommaster/Slamdeck/releases/download/"):
+        return UpdateInfo()
+    notes = [ln.strip("-*• ").strip() for ln in (release.get("body") or "").splitlines()]
+    notes = [n for n in notes if n and not n.startswith("#")] or [f"Slamdeck {tag}"]
+    return UpdateInfo(behind=1, commits=notes, installer_url=url, version=tag)
+
+
+def _check_release() -> UpdateInfo:
+    from slamdeck import __version__
+
+    req = urllib.request.Request(RELEASES_API, headers={"Accept": "application/vnd.github+json",
+                                                        "User-Agent": "Slamdeck-updater"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            release = json.loads(resp.read())
+    except Exception as exc:
+        raise UpdateError(f"Couldn't reach GitHub ({exc}).") from exc
+    return release_update(release, __version__)
+
+
+def _apply_release(info: UpdateInfo) -> None:
+    """Download the installer and start it silently (it closes and restarts Slamdeck)."""
+    dest = Path(tempfile.mkdtemp(prefix="slamdeck-update-")) / f"Slamdeck{INSTALLER_SUFFIX}"
+    req = urllib.request.Request(info.installer_url, headers={"User-Agent": "Slamdeck-updater"})
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp, open(dest, "wb") as out:
+            while chunk := resp.read(1 << 16):
+                out.write(chunk)
+    except Exception as exc:
+        raise UpdateError(f"Couldn't download the update ({exc}).") from exc
+    subprocess.Popen([str(dest), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+                      "/CLOSEAPPLICATIONS"], close_fds=True)
+
+
+def can_update() -> bool:
+    return FROZEN or is_git_checkout()
+
+
 def check(repo: Path = REPO_DIR) -> UpdateInfo:
     """Fetch from the remote and report how far behind this install is."""
+    if FROZEN:
+        return _check_release()
     if not is_git_checkout(repo):
         raise UpdateError("Auto-update needs Slamdeck installed from a git clone.")
     try:
@@ -121,8 +188,16 @@ def read_dependencies(pyproject: Path) -> list[str]:
     return re.findall(r"[\"']([^\"']+)[\"']", m.group(1)) if m else []
 
 
-def apply(repo: Path = REPO_DIR, install_deps: bool = True) -> None:
-    """Pull the update and install new dependencies. Takes effect after a restart."""
+def apply(repo: Path = REPO_DIR, install_deps: bool = True, info: UpdateInfo | None = None) -> None:
+    """Pull the update and install new dependencies. Takes effect after a restart.
+
+    Frozen builds: download and start the new installer instead.
+    """
+    if FROZEN:
+        if info is None or not info.installer_url:
+            raise UpdateError("No installer found for this update.")
+        _apply_release(info)
+        return
     if _git(repo, "status", "--porcelain", "--untracked-files=no"):
         raise UpdateError(
             f"The files in {repo} have local changes, so the update was skipped. "
@@ -156,4 +231,6 @@ def restart() -> None:
     """Start a fresh copy of Slamdeck; the caller should then quit this one."""
     from PySide6.QtCore import QProcess
 
+    if FROZEN:
+        return  # the installer starts the new version itself
     QProcess.startDetached(sys.executable, ["-m", "slamdeck"], str(REPO_DIR))

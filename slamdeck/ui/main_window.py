@@ -6,15 +6,21 @@ import shutil
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QColorDialog, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
-    QMainWindow, QMenu, QMessageBox, QPushButton, QStyle, QSystemTrayIcon, QTabBar,
-    QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QButtonGroup, QColorDialog, QDockWidget, QFileDialog,
+    QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
+    QPushButton, QStyle, QSystemTrayIcon, QTabBar, QToolBar, QToolButton, QVBoxLayout,
+    QWidget,
 )
 
-from slamdeck import updater, virtualmic
+from slamdeck import backup, updater, virtualmic
+from slamdeck.midi import MidiListener
+from slamdeck.playback import Cooldowns, SoundQueue, pick_random
+from slamdeck.remote import RemoteServer, local_ip, new_token
+from slamdeck.ui.theme import apply_theme
+from slamdeck.ui.tts_dialog import TTSDialog
 from slamdeck.audio import AudioEngine
 from slamdeck.boardio import BOARD_EXT, export_board, import_board, unique_path
 from slamdeck.config import APP_HOTKEYS, Library, Sound
@@ -32,6 +38,9 @@ BOARD_FILTER = f"Slamdeck board (*{BOARD_EXT})"
 
 
 class MainWindow(QMainWindow):
+    # Phone-remote requests arrive on server threads; this signal hands them to the UI thread.
+    remoteAction = Signal(str, str)
+
     def __init__(self, library: Library, engine: AudioEngine, hotkeys: HotkeyManager):
         super().__init__()
         self.setWindowTitle("Slamdeck")
@@ -45,6 +54,19 @@ class MainWindow(QMainWindow):
         self._page = library.pages[0]
         self._quitting = False
         self._told_about_tray = False
+        self._view = "page"  # page / favorites / recent
+        self._last_random: str | None = None
+        self.queue = SoundQueue()
+        self.cooldowns = Cooldowns()
+        self._normalized = library.settings.normalize
+        self._save_timer = QTimer(self)  # recent-list saves are batched
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(3000)
+        self._save_timer.timeout.connect(self.library.save)
+        self.remote = RemoteServer(self.remoteAction.emit)
+        self.remoteAction.connect(self._on_remote)
+        self.midi = MidiListener(self)
+        self.midi.triggered.connect(self._on_midi)
 
         # Page tabs and search box above the grid.
         self.tabs = QTabBar()
@@ -72,10 +94,25 @@ class MainWindow(QMainWindow):
         self.grid.linkDropped.connect(self.add_from_youtube)
         self.grid.reordered.connect(self._on_reordered)
 
+        self.view_buttons = QButtonGroup(self)
+        self.view_buttons.setExclusive(False)
+        views = QHBoxLayout()
+        views.setSpacing(2)
+        for key, text, tip in (("favorites", "★", "Favourites"), ("recent", "🕘", "Recently played")):
+            b = QToolButton()
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setCheckable(True)
+            b.setProperty("view", key)
+            self.view_buttons.addButton(b)
+            views.addWidget(b)
+        self.view_buttons.buttonToggled.connect(self._on_view_toggled)
+
         top = QHBoxLayout()
         top.addWidget(self.tabs)
         top.addWidget(add_page)
         top.addStretch(1)
+        top.addLayout(views)
         top.addWidget(self.search)
         central = QWidget()
         lay = QVBoxLayout(central)
@@ -91,7 +128,9 @@ class MainWindow(QMainWindow):
             ("Search YouTube", self.add_from_youtube, "Ctrl+Y"),
             ("Import file", self.import_file, "Ctrl+O"),
             ("Record", self.record, "Ctrl+R"),
-            ("Stop all", self.engine.stop, "Esc"),
+            ("Text to speech", self.text_to_speech, "Ctrl+T"),
+            ("Random", lambda: self.play_random(), "Ctrl+Space"),
+            ("Stop all", self.stop_all, "Esc"),
             ("Fade out", self.fade_all, "Shift+Esc"),
         ):
             act = QAction(text, self)
@@ -105,8 +144,14 @@ class MainWindow(QMainWindow):
         board_menu.addAction("Import board…", lambda: self.import_board_file())
         board_menu.addAction("Export this page…", lambda: self.export_board_file([self._page]))
         board_menu.addAction("Export all pages…", lambda: self.export_board_file(None))
+        board_menu.addSeparator()
+        board_menu.addAction("Restore a backup…", lambda: self.restore_backup())
         board_btn.setMenu(board_menu)
         tb.addWidget(board_btn)
+        self._setup_queue()
+        queue_act = self.queue_dock.toggleViewAction()
+        queue_act.setText("Queue")
+        tb.addAction(queue_act)
         options = QAction("Options", self)
         options.setShortcut(QKeySequence("Ctrl+,"))
         options.triggered.connect(self.open_options)
@@ -135,6 +180,7 @@ class MainWindow(QMainWindow):
         self._setup_tray()
         self.vmic = virtualmic.VirtualMic()
         self._route_attempts = 0
+        self._run_backups()
         self._load_all()
         self._fill_tabs()
         self.refresh()
@@ -158,34 +204,68 @@ class MainWindow(QMainWindow):
         if reload or sound.id not in self._full:
             self._full[sound.id] = decode(self.library.sound_path(sound))
         full = self._full[sound.id]
+        level = self.library.settings.normalize
         try:
             clip = prepare_clip(full, sound.start, sound.end, sound.fade_in, sound.fade_out,
-                                sound.effects)
+                                sound.effects, level)
         except Exception as exc:  # effects failed: still play it, without them
-            clip = prepare_clip(full, sound.start, sound.end, sound.fade_in, sound.fade_out)
+            clip = prepare_clip(full, sound.start, sound.end, sound.fade_in, sound.fade_out,
+                                level=level)
             self.statusBar().showMessage(f"Effects failed for {sound.name}: {exc}", 10000)
         self._clips[sound.id] = clip
 
-    def trigger(self, sound_id: str) -> None:
+    def trigger(self, sound_id: str) -> bool:
+        """Play a sound (honouring its cooldown). True if it started or stopped."""
         sound = self.library.get(sound_id)
         clip = self._clips.get(sound_id)
         if sound is None or clip is None:
-            return
+            return False
+        stopping_loop = sound.loop and sound_id in self.engine.playing_keys()
+        if not stopping_loop and not self.cooldowns.allow(sound_id, sound.cooldown, time.monotonic()):
+            left = self.cooldowns.remaining(sound_id, sound.cooldown, time.monotonic())
+            self.statusBar().showMessage(f"{sound.name} is cooling down ({left:.0f} s)", 2000)
+            return False
         self.engine.play(sound_id, clip, sound.volume, self.library.settings.play_mode,
                          loop=sound.loop)
+        if not stopping_loop:
+            self.library.add_recent(sound_id)
+            self._save_timer.start()
+            if self._view == "recent":
+                QTimer.singleShot(0, self.refresh)
+        return True
+
+    def play_random(self, page: str | None = None) -> None:
+        """A random sound from `page` (default: the sounds being shown)."""
+        if page:
+            ids = [s.id for s in self.library.page_sounds(page)]
+        else:
+            ids = self.grid.ids()
+        sid = pick_random(ids, self._last_random)
+        if sid:
+            self._last_random = sid
+            self.trigger(sid)
+
+    def stop_all(self) -> None:
+        self.queue.stop()
+        self.engine.stop()
 
     def fade_all(self) -> None:
+        self.queue.stop()
         self.engine.fade_out(self.library.settings.fade_seconds)
 
     def _on_hotkey(self, binding_id: str) -> None:
         if binding_id == "__stop_all__":
-            self.engine.stop()
+            self.stop_all()
         elif binding_id == "__fade_all__":
             self.fade_all()
         elif binding_id == "__next_page__":
             self.switch_page(+1)
         elif binding_id == "__prev_page__":
             self.switch_page(-1)
+        elif binding_id == "__random__":
+            self.play_random(self._page)
+        elif binding_id == "__queue__":
+            self.toggle_queue()
         else:
             self.trigger(binding_id)
 
@@ -194,6 +274,10 @@ class MainWindow(QMainWindow):
         if playing != self._playing_shown:
             self._playing_shown = playing
             self.grid.show_playing(playing)
+        nxt = self.queue.tick(playing)
+        while nxt is not None and not self._play_queued(nxt):
+            nxt = self.queue.skipped()
+        self._show_queue()
         self.ptt.update(bool(playing), time.monotonic())
         if self.ptt.error:
             self.statusBar().showMessage(f"Push-to-talk: {self.ptt.error}", 10000)
@@ -225,6 +309,20 @@ class MainWindow(QMainWindow):
         self.engine.configure(devices, s.max_voices, s.master_volume, s.audio_buffer, mic)
         messages += self.engine.errors
         self.ptt.configure(s.ptt_key if s.ptt_enabled else "", s.ptt_release_delay)
+        apply_theme(QApplication.instance(), s.theme)
+        self.grid.set_tile_size(s.tile_size)
+        if s.normalize != self._normalized:
+            self._normalized = s.normalize
+            for sound in self.library.sounds:
+                if sound.id in self._full:
+                    self._cache(sound)
+        messages += self._apply_remote()
+        if s.midi_enabled:
+            self.midi.start(s.midi_port)
+            if self.midi.error:
+                messages.append(self.midi.error)
+        else:
+            self.midi.stop()
         if use_vmic:
             self._route_attempts = 0
             self._route_to_vmic()
@@ -255,6 +353,127 @@ class MainWindow(QMainWindow):
     def save(self) -> None:
         self.library.save()
         self.update_bindings()
+        self._update_remote_snapshot()
+
+    # ---- phone remote and MIDI ----------------------------------------------------
+    def _apply_remote(self) -> list[str]:
+        s = self.library.settings
+        if not s.remote_enabled:
+            self.remote.stop()
+            return []
+        if not s.remote_token:
+            s.remote_token = new_token()
+            self.library.save()
+        if self.remote.running and self.remote.port == s.remote_port and self.remote.token == s.remote_token:
+            return []
+        try:
+            self.remote.start(s.remote_port, s.remote_token)
+        except OSError as exc:
+            return [f"Phone remote couldn't use port {s.remote_port}: {exc.strerror or exc}"]
+        self._update_remote_snapshot()
+        return []
+
+    def _update_remote_snapshot(self) -> None:
+        self.remote.set_snapshot(self.library.pages, [
+            {"id": x.id, "name": x.name, "page": x.page, "emoji": x.emoji, "color": x.color}
+            for x in self.library.sounds])
+
+    def _on_remote(self, action: str, arg: str) -> None:
+        if action == "play":
+            self.trigger(arg)
+        elif action == "stop":
+            self.stop_all()
+        elif action == "fade":
+            self.fade_all()
+        elif action == "random":
+            self.play_random(arg if arg in self.library.pages else self._page)
+
+    def _on_midi(self, binding: str) -> None:
+        for sound in self.library.sounds:
+            if sound.midi == binding:
+                self.trigger(sound.id)
+
+    def remote_link(self, sound_id: str) -> str:
+        s = self.library.settings
+        return f"http://{local_ip()}:{s.remote_port}/api/play/{sound_id}?key={s.remote_token}"
+
+    # ---- queue ------------------------------------------------------------------
+    def _setup_queue(self) -> None:
+        self.queue_dock = QDockWidget("Queue", self)
+        self.queue_dock.setObjectName("queue")
+        self.queue_list = QListWidget()
+        self.queue_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.queue_play = QPushButton("▶ Play")
+        remove = QPushButton("Remove")
+        clear = QPushButton("Clear")
+        self.queue_play.clicked.connect(lambda: self.toggle_queue())
+        remove.clicked.connect(lambda: self._queue_remove())
+        clear.clicked.connect(lambda: self._queue_clear())
+        row = QHBoxLayout()
+        for b in (self.queue_play, remove, clear):
+            row.addWidget(b)
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.addWidget(self.queue_list, 1)
+        lay.addLayout(row)
+        self.queue_dock.setWidget(box)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.queue_dock)
+        self.queue_dock.hide()
+        self._queue_shown: tuple = ()
+
+    def _show_queue(self) -> None:
+        name = lambda sid: (self.library.get(sid).name if self.library.get(sid) else "?")  # noqa: E731
+        state = (self.queue.running, self.queue.current, tuple(self.queue.items))
+        if state == self._queue_shown:
+            return
+        self._queue_shown = state
+        self.queue_list.clear()
+        if self.queue.running and self.queue.current:
+            self.queue_list.addItem(f"▶ {name(self.queue.current)}")
+            self.queue_list.item(0).setFlags(Qt.ItemIsEnabled)
+        for sid in self.queue.items:
+            self.queue_list.addItem(name(sid))
+        self.queue_play.setText("■ Stop" if self.queue.running else "▶ Play")
+
+    def add_to_queue(self, sound_id: str) -> None:
+        self.queue.add(sound_id)
+        self.queue_dock.show()
+        self._show_queue()
+
+    def _play_queued(self, sound_id: str) -> bool:
+        sound = self.library.get(sound_id)
+        if sound is None or sound_id not in self._clips:
+            return False
+        self.engine.stop(sound_id)  # so a loop/toggle sound starts rather than stops
+        clip = self._clips[sound_id]
+        self.engine.play(sound_id, clip, sound.volume, "restart", loop=False)
+        self.library.add_recent(sound_id)
+        self._save_timer.start()
+        return True
+
+    def toggle_queue(self) -> None:
+        if self.queue.running:
+            if self.queue.current:
+                self.engine.stop(self.queue.current)
+            self.queue.stop()
+        else:
+            nxt = self.queue.start()
+            while nxt is not None and not self._play_queued(nxt):
+                nxt = self.queue.skipped()
+        self._show_queue()
+
+    def _queue_remove(self) -> None:
+        offset = 1 if self.queue.running and self.queue.current else 0
+        for row in sorted((self.queue_list.row(i) for i in self.queue_list.selectedItems()),
+                          reverse=True):
+            if row >= offset:
+                self.queue.remove(row - offset)
+        self._show_queue()
+
+    def _queue_clear(self) -> None:
+        self.queue.clear()
+        self._show_queue()
 
     # ---- pages ----------------------------------------------------------------
     def _fill_tabs(self) -> None:
@@ -364,10 +583,29 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     # ---- grid ---------------------------------------------------------------
+    def _on_view_toggled(self, button, on: bool) -> None:
+        if on:
+            for other in self.view_buttons.buttons():
+                if other is not button:
+                    other.blockSignals(True)
+                    other.setChecked(False)
+                    other.blockSignals(False)
+            self._view = button.property("view")
+        elif not any(b.isChecked() for b in self.view_buttons.buttons()):
+            self._view = "page"
+        self.refresh()
+
     def refresh(self) -> None:
         query = self.search.text().strip().lower()
-        if query:
-            sounds = [s for s in self.library.sounds if query in s.name.lower()]
+        if self._view == "favorites":
+            sounds = self.library.favorite_sounds()
+        elif self._view == "recent":
+            sounds = self.library.recent_sounds()
+        else:
+            sounds = self.library.sounds if query else None
+        if sounds is not None:
+            if query:
+                sounds = [s for s in sounds if query in s.name.lower()]
             self.grid.fill(sounds, show_page=len(self.library.pages) > 1)
             self.grid.set_reorderable(False)  # order is the page's, not the search's
         else:
@@ -376,7 +614,7 @@ class MainWindow(QMainWindow):
         self._playing_shown = set()
 
     def _on_reordered(self, ids: list) -> None:
-        if not self.search.text():
+        if not self.search.text() and self._view == "page":
             self.library.reorder_page(self._page, ids)
             self.library.save()
 
@@ -387,6 +625,7 @@ class MainWindow(QMainWindow):
             menu.addAction("Search YouTube…", lambda: self.add_from_youtube())
             menu.addAction("Import file…", lambda: self.import_file())
             menu.addAction("Record…", lambda: self.record())
+            menu.addAction("Text to speech…", lambda: self.text_to_speech())
             menu.exec(self.grid.mapToGlobal(pos))
             return
         sid = item.data(Qt.UserRole)
@@ -396,7 +635,12 @@ class MainWindow(QMainWindow):
         menu.addAction("Play", lambda: self.trigger(sid))
         menu.addAction("Stop", lambda: self.engine.stop(sid))
         menu.addAction("Fade out", lambda: self.engine.fade_out(self.library.settings.fade_seconds, sid))
+        menu.addAction("Add to queue", lambda: self.add_to_queue(sid))
         menu.addSeparator()
+        fav = menu.addAction("Favourite")
+        fav.setCheckable(True)
+        fav.setChecked(sound.favorite)
+        fav.toggled.connect(lambda on: self._set_favorite(sid, on))
         menu.addAction("Edit (trim, effects, hotkey)…", lambda: self.edit_sound(sid))
         menu.addAction("Rename…", lambda: self.rename_sound(sid))
         loop = menu.addAction("Loop")
@@ -416,9 +660,19 @@ class MainWindow(QMainWindow):
                 move.addAction(p, lambda p=p: self.move_sound(sid, p))
         move.addSeparator()
         move.addAction("New page…", lambda: self.move_sound(sid, None))
+        if self.library.settings.remote_enabled:
+            menu.addAction("Copy remote / Stream Deck link",
+                           lambda: QApplication.clipboard().setText(self.remote_link(sid)))
         menu.addSeparator()
         menu.addAction("Delete", lambda: self.delete_sound(sid))
         menu.exec(self.grid.mapToGlobal(pos))
+
+    def _set_favorite(self, sound_id: str, on: bool) -> None:
+        sound = self.library.get(sound_id)
+        if sound:
+            sound.favorite = on
+            self.save()
+            self.refresh()
 
     def _set_loop(self, sound_id: str, on: bool) -> None:
         sound = self.library.get(sound_id)
@@ -518,6 +772,58 @@ class MainWindow(QMainWindow):
         if dlg.exec() and dlg.result_path:
             self._add(dlg.result_path, dlg.result_name)
 
+    def text_to_speech(self) -> None:
+        dlg = TTSDialog(self.library, self.engine, self)
+        if dlg.exec() and dlg.result_path:
+            self._add(dlg.result_path, dlg.result_name, edit=False)
+
+    # ---- backups --------------------------------------------------------------------
+    def _run_backups(self) -> None:
+        try:
+            backup.daily_backup(self.library, self.library.settings.backup_keep)
+            backup.purge_trash(self.library)
+        except OSError as exc:
+            self.statusBar().showMessage(f"Backup failed: {exc}", 10000)
+
+    def restore_backup(self) -> None:
+        infos = backup.list_backups(self.library)
+        if not infos:
+            QMessageBox.information(self, "Restore a backup", "There are no backups yet "
+                                    "(one is made each day Slamdeck starts).")
+            return
+        labels = [f"{i.when:%Y-%m-%d %H:%M}: {i.sounds} sounds, {i.pages} pages" for i in infos]
+        choice, ok = QInputDialog.getItem(self, "Restore a backup",
+                                          "Replace your sound list with this backup?\n"
+                                          "(Your current list is backed up first.)",
+                                          labels, 0, False)
+        if not ok:
+            return
+        info = infos[labels.index(choice)]
+        self.queue.stop()
+        self.queue.clear()
+        self.engine.stop()
+        try:
+            restored, missing = backup.restore_backup(self.library, info.path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "Restore failed", str(exc))
+            return
+        # Keep today's settings; take the sounds, pages and history from the backup.
+        self.library.sounds = restored.sounds
+        self.library.pages = restored.pages
+        self.library.recent = restored.recent
+        self.library.fix_pages()
+        self.library.save()
+        self._full.clear()
+        self._clips.clear()
+        self._load_all()
+        self._page = self.library.pages[0]
+        self._fill_tabs()
+        self.save()
+        self.refresh()
+        if missing:
+            QMessageBox.warning(self, "Restored", f"{missing} sound file(s) from that backup "
+                                "no longer exist and won't play.")
+
     # ---- boards -------------------------------------------------------------------
     def export_board_file(self, pages: list[str] | None) -> None:
         default = (pages[0] if pages and len(pages) == 1 else "Slamdeck board") + BOARD_EXT
@@ -565,7 +871,8 @@ class MainWindow(QMainWindow):
         sound = self.library.get(sound_id)
         if sound is None or sound_id not in self._full:
             return
-        dlg = SoundDialog(sound, self._full[sound_id], self.library, self.engine, self.hotkeys, self)
+        dlg = SoundDialog(sound, self._full[sound_id], self.library, self.engine, self.hotkeys,
+                          self, midi=self.midi)
         if dlg.exec():
             self.engine.stop(sound_id)  # a running loop would keep the old version
             self._cache(sound)
@@ -589,7 +896,10 @@ class MainWindow(QMainWindow):
         self._clips.pop(sound.id, None)
         # Remove the audio file unless another entry still uses it.
         if not any(s.file == sound.file for s in self.library.sounds):
-            self.library.sound_path(sound).unlink(missing_ok=True)
+            try:
+                backup.move_to_trash(self.library, sound.file)
+            except OSError:
+                self.library.sound_path(sound).unlink(missing_ok=True)
 
     def delete_sound(self, sound_id: str) -> None:
         sound = self.library.get(sound_id)
@@ -619,8 +929,9 @@ class MainWindow(QMainWindow):
         self.tray.setToolTip("Slamdeck")
         menu = QMenu(self)
         menu.addAction("Show Slamdeck", lambda: self._show_window())
-        menu.addAction("Stop all", lambda: self.engine.stop())
+        menu.addAction("Stop all", lambda: self.stop_all())
         menu.addAction("Fade out", lambda: self.fade_all())
+        menu.addAction("Random sound", lambda: self.play_random(self._page))
         menu.addSeparator()
         menu.addAction("Quit", lambda: self.quit_app())
         self.tray.setContextMenu(menu)
@@ -647,10 +958,11 @@ class MainWindow(QMainWindow):
     # Results come back through bound methods of this window so they run on the UI thread.
     def _startup_updates(self) -> None:
         s = self.library.settings
-        if s.update_mode in ("ask", "auto") and updater.is_git_checkout():
+        if s.update_mode in ("ask", "auto") and updater.can_update():
             self._check_reason = s.update_mode
             self._start_check()
-        if s.update_ytdlp and time.time() - s.last_ytdlp_update > 24 * 3600:
+        if (s.update_ytdlp and not updater.FROZEN  # frozen builds ship yt-dlp with each release
+                and time.time() - s.last_ytdlp_update > 24 * 3600):
             worker = run_in_thread(updater.update_ytdlp, self)
             worker.finished.connect(self._on_ytdlp_updated)
             worker.failed.connect(self._on_ytdlp_failed)
@@ -710,7 +1022,7 @@ class MainWindow(QMainWindow):
         self.update_btn.setEnabled(False)
         self.update_btn.setText("Updating…")
         deps = info.deps_changed
-        worker = run_in_thread(lambda: updater.apply(install_deps=deps), self)
+        worker = run_in_thread(lambda: updater.apply(install_deps=deps, info=info), self)
         worker.finished.connect(self._on_update_applied)
         worker.failed.connect(self._on_update_failed)
 
@@ -750,6 +1062,11 @@ class MainWindow(QMainWindow):
                                       QSystemTrayIcon.Information, 4000)
             return
         self.ptt.release()
+        self.remote.stop()
+        self.midi.stop()
+        if self._save_timer.isActive():
+            self._save_timer.stop()
+            self.library.save()
         self.hotkeys.stop()
         self.engine.close()
         if self.vmic.active:

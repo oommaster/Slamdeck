@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
@@ -14,7 +15,9 @@ from PySide6.QtWidgets import (
 from slamdeck import effects as fx
 from slamdeck import virtualmic
 from slamdeck.audio import AudioEngine, input_devices, output_devices
-from slamdeck.config import APP_HOTKEYS, PLAY_MODES, UPDATE_MODES, Library, Settings, Sound
+from slamdeck.config import (
+    APP_HOTKEYS, PLAY_MODES, THEMES, TILE_SIZES, UPDATE_MODES, Library, Settings, Sound,
+)
 from slamdeck.hotkeys import HotkeyManager
 from slamdeck.media import clamp_range, duration, prepare_clip
 from slamdeck.updater import current_version
@@ -23,11 +26,24 @@ from slamdeck.ui.widgets import HotkeyEdit, VolumeControl, WaveformWidget
 PREVIEW_KEY = "__preview__"
 
 
+def _qr_pixmap(text: str) -> QPixmap:
+    """A QR code for `text` (empty if the segno package is missing)."""
+    try:
+        import io
+
+        import segno
+    except ImportError:
+        return QPixmap()
+    buf = io.BytesIO()
+    segno.make(text, error="m").save(buf, kind="png", scale=4, border=2)
+    return QPixmap.fromImage(QImage.fromData(buf.getvalue(), "PNG"))
+
+
 class SoundDialog(QDialog):
     """Rename, trim, set volume and bind a hotkey for one sound."""
 
     def __init__(self, sound: Sound, data, library: Library, engine: AudioEngine,
-                 hotkeys: HotkeyManager, parent=None):
+                 hotkeys: HotkeyManager, parent=None, midi=None):
         super().__init__(parent)
         self.setWindowTitle(f"Edit sound - {sound.name}")
         self.resize(900, 560)
@@ -68,6 +84,30 @@ class SoundDialog(QDialog):
         fades.addWidget(QLabel("Out"))
         fades.addWidget(self.fade_out)
         fades.addStretch(1)
+        self.cooldown = QDoubleSpinBox()
+        self.cooldown.setRange(0.0, 3600.0)
+        self.cooldown.setSingleStep(1.0)
+        self.cooldown.setSuffix(" s")
+        self.cooldown.setSpecialValueText("None")
+        self.cooldown.setValue(sound.cooldown)
+        self.cooldown.setToolTip("Ignore repeat triggers for this long (stops spamming)")
+        self.midi = midi
+        self.midi_binding = sound.midi
+        self.midi_label = QLabel()
+        self.midi_learn = QPushButton("Learn")
+        midi_clear = QPushButton("Clear")
+        midi_row = QHBoxLayout()
+        midi_row.addWidget(self.midi_label, 1)
+        midi_row.addWidget(self.midi_learn)
+        midi_row.addWidget(midi_clear)
+        self.midi_learn.clicked.connect(self._learn_midi)
+        midi_clear.clicked.connect(lambda: self._set_midi(""))
+        if midi is not None:
+            midi.learned.connect(self._on_midi_learned)
+        if midi is None or not midi.listening:
+            self.midi_learn.setEnabled(False)
+            self.midi_learn.setToolTip("Turn on MIDI in Options → Remote & MIDI first")
+        self._set_midi(sound.midi)
 
         trim_row = QHBoxLayout()
         trim_row.addWidget(QLabel("Start"))
@@ -84,6 +124,8 @@ class SoundDialog(QDialog):
         form.addRow("Volume", self.volume)
         form.addRow("Hotkey", self.hotkey)
         form.addRow("Fade", fades)
+        form.addRow("Cooldown", self.cooldown)
+        form.addRow("MIDI trigger", midi_row)
         form.addRow("", self.loop)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -114,6 +156,26 @@ class SoundDialog(QDialog):
         self._timer.timeout.connect(self._tick)
         self._timer.start(30)
         self._update_labels()
+
+    def _set_midi(self, binding: str) -> None:
+        from slamdeck.midi import display_binding
+
+        self.midi_binding = binding
+        self.midi_label.setText(display_binding(binding) or "(none)")
+        self.midi_learn.setText("Learn")
+
+    def _learn_midi(self) -> None:
+        if self.midi_learn.text() == "Cancel":
+            self.midi.cancel_learn()
+            self._set_midi(self.midi_binding)
+            return
+        self.midi.learn()
+        self.midi_label.setText("Press a pad or key on your MIDI device…")
+        self.midi_learn.setText("Cancel")
+
+    def _on_midi_learned(self, binding: str) -> None:
+        if self.midi_learn.text() == "Cancel":
+            self._set_midi(binding)
 
     @staticmethod
     def _seconds_spin(value: float) -> QDoubleSpinBox:
@@ -239,11 +301,19 @@ class SoundDialog(QDialog):
         s.fade_in = round(self.fade_in.value(), 2)
         s.fade_out = round(self.fade_out.value(), 2)
         s.effects = self.effect_values()
+        s.cooldown = round(self.cooldown.value(), 2)
+        s.midi = self.midi_binding
         self.accept()
 
     def done(self, result: int) -> None:
         self._timer.stop()
         self.engine.stop(PREVIEW_KEY)
+        if self.midi is not None:
+            self.midi.cancel_learn()
+            try:
+                self.midi.learned.disconnect(self._on_midi_learned)
+            except (RuntimeError, TypeError):
+                pass
         super().done(result)
 
 
@@ -289,6 +359,11 @@ class SettingsDialog(QDialog):
         form.addRow("Audio buffer", self.buffer)
         form.addRow("Output device", self.output)
         form.addRow("Also play on", self.monitor)
+        self.normalize = QCheckBox("Even out loud and quiet sounds (normalise)")
+        self.normalize.setChecked(settings.normalize)
+        self.normalize.setToolTip("Levels every sound to a similar loudness before its own "
+                                  "volume is applied.")
+        form.addRow("", self.normalize)
         dropouts = getattr(getattr(parent, "engine", None), "underruns", 0)
         if dropouts:
             note = QLabel(f"{dropouts} audio dropouts since the last change. If you hear "
@@ -307,6 +382,7 @@ class SettingsDialog(QDialog):
         tabs.addTab(playback, "Playback")
         tabs.addTab(self._hotkeys_tab(settings), "Hotkeys")
         tabs.addTab(self._mic_tab(settings), "Microphone")
+        tabs.addTab(self._remote_tab(settings), "Remote && MIDI")
         tabs.addTab(self._youtube_tab(settings), "General")
         tabs.addTab(self._update_tab(settings, on_check_updates), "Updates")
 
@@ -430,12 +506,102 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.show_thumbnails)
         lay.addWidget(self._hint("Thumbnails are downloaded from YouTube with each search. "
                                  "You can also switch them on and off in the search window."))
+        look = QFormLayout()
+        self.theme = QComboBox()
+        for key, label in THEMES.items():
+            self.theme.addItem(label, key)
+        self.theme.setCurrentIndex(max(self.theme.findData(settings.theme), 0))
+        self.tile_size = QComboBox()
+        for key, label in TILE_SIZES.items():
+            self.tile_size.addItem(label, key)
+        self.tile_size.setCurrentIndex(max(self.tile_size.findData(settings.tile_size), 0))
+        self.backup_keep = QSpinBox()
+        self.backup_keep.setRange(1, 365)
+        self.backup_keep.setValue(settings.backup_keep)
+        self.backup_keep.setSuffix(" days")
+        look.addRow("Theme", self.theme)
+        look.addRow("Tile size", self.tile_size)
+        look.addRow("Keep daily backups for", self.backup_keep)
+        lay.addLayout(look)
+        lay.addWidget(self._hint("Backups of your sound list are made once a day. Deleted "
+                                 "sounds stay in the trash for 30 days. Restore from "
+                                 "Board → Restore a backup."))
         self.close_to_tray = QCheckBox("Closing the window keeps Slamdeck running in the tray")
         self.close_to_tray.setChecked(settings.close_to_tray)
         lay.addWidget(self.close_to_tray)
         lay.addWidget(self._hint("Hotkeys keep working while it's in the tray. Quit from the "
                                  "tray icon's menu. (Some Linux desktops have no tray; then "
                                  "closing quits.)"))
+        lay.addStretch(1)
+        return tab
+
+    def _remote_tab(self, settings: Settings) -> QWidget:
+        from slamdeck import midi
+        from slamdeck.remote import local_ip, new_token
+
+        tab = QWidget()
+        lay = QVBoxLayout(tab)
+        box = QGroupBox("Phone remote")
+        form = QFormLayout(box)
+        self.remote_enabled = QCheckBox("Control Slamdeck from a phone or Stream Deck on my network")
+        self.remote_enabled.setChecked(settings.remote_enabled)
+        self.remote_port = QSpinBox()
+        self.remote_port.setRange(1024, 65535)
+        self.remote_port.setValue(settings.remote_port)
+        self._token = settings.remote_token or new_token()
+        self.remote_link = QLabel()
+        self.remote_link.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.remote_link.setWordWrap(True)
+        self.remote_qr = QLabel()
+        new_key = QPushButton("New key (old links stop working)")
+        form.addRow(self.remote_enabled)
+        form.addRow("Port", self.remote_port)
+        form.addRow("Link", self.remote_link)
+        form.addRow("", self.remote_qr)
+        form.addRow("", new_key)
+        form.addRow(self._hint("Scan the code with your phone (same Wi-Fi). Anyone with the "
+                               "link can play sounds, so keep it private. Stream Deck: use "
+                               "an “API request” or “website” action with "
+                               "…/api/play/&lt;sound&gt;, /api/stop, /api/fade or /api/random "
+                               "plus ?key=…; sound links are in each tile's right-click menu."))
+
+        def refresh_link() -> None:
+            url = f"http://{local_ip()}:{self.remote_port.value()}/?key={self._token}"
+            on = self.remote_enabled.isChecked()
+            self.remote_link.setText(url if on else "(off)")
+            self.remote_qr.setPixmap(_qr_pixmap(url) if on else QPixmap())
+
+        def regenerate() -> None:
+            self._token = new_token()
+            refresh_link()
+
+        self.remote_enabled.toggled.connect(lambda _on: refresh_link())
+        self.remote_port.valueChanged.connect(lambda _v: refresh_link())
+        new_key.clicked.connect(regenerate)
+        refresh_link()
+        lay.addWidget(box)
+
+        mbox = QGroupBox("MIDI")
+        mform = QFormLayout(mbox)
+        ok, why = midi.available()
+        self.midi_enabled = QCheckBox("Trigger sounds from a MIDI controller")
+        self.midi_enabled.setChecked(settings.midi_enabled and ok)
+        self.midi_enabled.setEnabled(ok)
+        self.midi_port = QComboBox()
+        self.midi_port.addItem("All MIDI inputs", None)
+        for name in midi.input_ports():
+            self.midi_port.addItem(name, name)
+        idx = self.midi_port.findData(settings.midi_port)
+        if idx < 0 and settings.midi_port:
+            self.midi_port.addItem(f"{settings.midi_port} (not connected)", settings.midi_port)
+            idx = self.midi_port.count() - 1
+        self.midi_port.setCurrentIndex(max(idx, 0))
+        mform.addRow(self.midi_enabled)
+        mform.addRow("Device", self.midi_port)
+        mform.addRow(self._hint(why if not ok else
+                                "Assign pads in each sound's Edit window (MIDI trigger → "
+                                "Learn). Stream Deck can also send hotkeys or MIDI."))
+        lay.addWidget(mbox)
         lay.addStretch(1)
         return tab
 
@@ -512,6 +678,15 @@ class SettingsDialog(QDialog):
         s.ptt_release_delay = self.ptt_delay.value()
         s.mic_passthrough_device = self.passthrough.currentData()
         s.close_to_tray = self.close_to_tray.isChecked()
+        s.normalize = self.normalize.isChecked()
+        s.theme = self.theme.currentData()
+        s.tile_size = self.tile_size.currentData()
+        s.backup_keep = self.backup_keep.value()
+        s.remote_enabled = self.remote_enabled.isChecked()
+        s.remote_port = self.remote_port.value()
+        s.remote_token = self._token
+        s.midi_enabled = self.midi_enabled.isChecked()
+        s.midi_port = self.midi_port.currentData()
         checked = self.mode_group.checkedButton()
         s.play_mode = checked.property("mode") if checked else "overlap"
         s.max_voices = self.max_voices.value()

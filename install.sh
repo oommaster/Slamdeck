@@ -7,11 +7,11 @@ APP_DIR="$PWD"
 
 echo "==> Installing system packages (needs sudo)"
 if command -v apt-get >/dev/null; then
-    sudo apt-get install -y python3-venv python3-dev build-essential libportaudio2 pulseaudio-utils
+    sudo apt-get install -y python3-venv python3-dev build-essential libportaudio2 pulseaudio-utils espeak-ng
 elif command -v pacman >/dev/null; then
-    sudo pacman -S --needed --noconfirm python portaudio base-devel libpulse
+    sudo pacman -S --needed --noconfirm python portaudio base-devel libpulse espeak-ng
 elif command -v dnf >/dev/null; then
-    sudo dnf install -y python3-devel gcc portaudio pulseaudio-utils
+    sudo dnf install -y python3-devel gcc portaudio pulseaudio-utils espeak-ng
 else
     echo "Unknown package manager: install Python 3 (with venv), its headers, gcc and PortAudio yourself."
 fi
@@ -20,6 +20,8 @@ echo "==> Creating virtualenv and installing Python packages"
 python3 -m venv .venv
 .venv/bin/pip install --upgrade pip -q
 .venv/bin/pip install -e . -q
+# MIDI controller support is optional: carry on if it won't install.
+.venv/bin/pip install -q -e '.[midi]' || echo "(MIDI support not installed; the rest works)"
 
 # Lets the auto-updater fetch from GitHub without asking for a password (needed while
 # the repo is private).

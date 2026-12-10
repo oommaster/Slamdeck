@@ -16,6 +16,16 @@ A soundboard for Linux and Windows.
 - **Push-to-talk**: Slamdeck can hold your Discord push-to-talk key while a sound plays, so sounds get through when you aren't holding it.
 - **Mic passthrough**: Slamdeck can mix your mic into its output itself. This is how you get mic and sounds together on Windows with a virtual cable.
 - **Tray**: closing the window keeps Slamdeck running in the system tray, with hotkeys still working. Quit from the tray icon.
+- **Queue**: right-click a sound → Add to queue, then press Play in the Queue panel (toolbar → Queue) to play them one after another.
+- **Random**: plays a random sound from the page (toolbar, Ctrl+Space, or a global hotkey).
+- **Favourites and recent**: star sounds from the right-click menu. The ★ and 🕘 buttons beside the search box show favourites and recently played sounds.
+- **Cooldowns**: set a cooldown per sound in its Edit window so it can't be spammed.
+- **Normalise** (off by default): Options → Playback evens out loud and quiet sounds.
+- **Text to speech**: type something and turn it into a sound (Ctrl+T). Works offline: Windows uses its built-in voices; Linux needs `espeak-ng`.
+- **MIDI and Stream Deck**: turn on MIDI in Options → Remote & MIDI, then use **Learn** in a sound's Edit window and press a pad. Stream Deck can send a hotkey, MIDI, or a request to the phone-remote address.
+- **Phone remote** (off by default): turn it on in Options → Remote & MIDI and scan the QR code. Your phone (on the same Wi-Fi) gets buttons for every sound. The link contains a secret key, so keep it private.
+- **Themes**: dark, light or system, and small, medium or large tiles (Options → General).
+- **Backups**: your sound list is backed up once a day, and deleted sounds go to a trash folder for 30 days. Use Board → Restore a backup to get them back.
 - **Options**:
   - What happens when a sound that is already playing is triggered again:
     - **Overlap**: start another copy on top.
@@ -28,9 +38,11 @@ A soundboard for Linux and Windows.
   - **Update automatically**: installs the update and restarts without asking.
   - **Don't check for updates**.
 
-  "Check now" checks right away. The YouTube downloader (yt-dlp) also updates itself once a day, and has its own toggle. Auto-update needs Slamdeck installed from a git clone, which is what `install.sh` does.
+  "Check now" checks right away. The YouTube downloader (yt-dlp) also updates itself once a day, and has its own toggle. Auto-update works when Slamdeck was installed from a git clone (which is what `install.sh` does) or with the Windows installer.
 
 ## Install
+
+**Windows:** download `Slamdeck-…-setup.exe` from the [latest release](https://github.com/oommaster/Slamdeck/releases/latest) and run it. No admin rights are needed. The installer isn't code-signed, so if Windows SmartScreen warns you, click "More info" → "Run anyway". Updates install themselves.
 
 **Linux, quick way:**
 
@@ -82,6 +94,10 @@ Go to Options → Playback → **Audio buffer** and choose **Large**. Options al
 
 ## Development
 
+`tests/test_gui.py` opens the real windows offscreen; it skips itself where Qt can't draw.
+
+Windows installer: `.github/workflows/windows.yml` builds it with PyInstaller (`packaging/slamdeck.spec`) and Inno Setup (`packaging/slamdeck.iss`). To release, bump `__version__` in `slamdeck/__init__.py` and `pyproject.toml`, edit `packaging/RELEASE_NOTES.md`, then push a tag such as `v0.2.0`. The installed apps see the release and update.
+
 ```bash
 pip install -e .[dev]
 pytest
@@ -101,11 +117,16 @@ Layout:
 | `slamdeck/effects.py` | per-sound effects (ffmpeg filters plus numpy distortion) |
 | `slamdeck/boardio.py` | `.slamdeck` board export and import |
 | `slamdeck/recorder.py` | recording from a mic or desktop audio |
-| `slamdeck/updater.py` | self-update (git pull) and yt-dlp updates |
+| `slamdeck/playback.py` | queue, cooldowns, random pick |
+| `slamdeck/backup.py` | daily backups, trash and restore |
+| `slamdeck/tts.py` | text to speech (espeak-ng / Windows voices) |
+| `slamdeck/midi.py` | MIDI triggers and learn mode |
+| `slamdeck/remote.py` | the phone remote (small web server, key-protected) |
+| `slamdeck/updater.py` | self-update (git pull, or GitHub Releases for the installer) and yt-dlp updates |
 | `slamdeck/tasks.py` | helpers for running work on background threads |
 | `slamdeck/ui/` | main window, dialogs, waveform and hotkey widgets |
 
 ## Ideas / TODO
 
-- Packaged builds (PyInstaller) for Windows and Linux
+- Packaged Linux build (AppImage)
 - Wayland global shortcuts through the XDG GlobalShortcuts portal

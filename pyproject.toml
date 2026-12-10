@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "slamdeck"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-platform soundboard with YouTube downloads, trimming and global hotkeys"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -15,10 +15,12 @@ dependencies = [
     "numpy>=1.24",
     "pynput>=1.7.6",
     "imageio-ffmpeg>=0.4.9",
+    "segno>=1.5",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+midi = ["mido>=1.3", "python-rtmidi>=1.5"]
 
 [project.scripts]
 slamdeck = "slamdeck.__main__:main"
