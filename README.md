@@ -15,6 +15,17 @@ A soundboard for Linux and Windows.
 
 ## Install
 
+**Linux, quick way:**
+
+```bash
+gh repo clone oommaster/Slamdeck
+Slamdeck/install.sh
+```
+
+This installs the system packages, sets up the app, and adds a `slamdeck` command and an app-menu entry.
+
+**Manual install:**
+
 Requires Python 3.10+.
 
 ```bash
