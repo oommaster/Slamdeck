@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "slamdeck"
-version = "0.2.3"
+version = "0.2.4"
 description = "Cross-platform soundboard with YouTube downloads, trimming and global hotkeys"
 readme = "README.md"
 requires-python = ">=3.10"
