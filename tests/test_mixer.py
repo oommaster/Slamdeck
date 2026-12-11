@@ -153,3 +153,19 @@ def test_device_lookup_sticks_to_default_hostapi():
     assert resolve_device(_FakeSD, None, "output") is None
     with pytest.raises(ValueError):
         resolve_device(_FakeSD, "Gone", "output")
+
+
+def test_level_scales_on_top_of_master():
+    m = Mixer()
+    m.master, m.level = 0.5, 0.5
+    m.play("a", clip(value=0.4), mode="overlap")
+    assert np.allclose(m.render(10), 0.1)
+
+
+def test_engine_set_monitor_skips_first_output():
+    from slamdeck.audio import AudioEngine
+
+    e = AudioEngine()
+    e._outputs = [(Mixer(), None), (Mixer(), None)]
+    e.set_monitor(0.3)
+    assert [m.level for m in e.mixers] == [1.0, 0.3]

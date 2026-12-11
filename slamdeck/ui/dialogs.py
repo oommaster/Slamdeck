@@ -341,6 +341,10 @@ class SettingsDialog(QDialog):
         self.max_voices.setRange(1, 256)
         self.max_voices.setValue(settings.max_voices)
         self.master = VolumeControl(settings.master_volume)
+        self.monitor_volume = VolumeControl(settings.monitor_volume)
+        self.monitor_volume.box.setToolTip("How loud the sounds are on your headphones (“Also play "
+                                       "on”, or the virtual mic's “Hear the sounds”). Doesn't "
+                                       "change what others hear.")
 
         self.buffer = QComboBox()
         for key, label in (("small", "Small - lowest delay"), ("normal", "Normal"),
@@ -359,6 +363,7 @@ class SettingsDialog(QDialog):
         form.addRow("Audio buffer", self.buffer)
         form.addRow("Output device", self.output)
         form.addRow("Also play on", self.monitor)
+        form.addRow("Headphone volume", self.monitor_volume)
         self.normalize = QCheckBox("Even out loud and quiet sounds (normalise)")
         self.normalize.setChecked(settings.normalize)
         self.normalize.setToolTip("Levels every sound to a similar loudness before its own "
@@ -743,6 +748,7 @@ class SettingsDialog(QDialog):
         s.play_mode = checked.property("mode") if checked else "overlap"
         s.max_voices = self.max_voices.value()
         s.master_volume = self.master.gain()
+        s.monitor_volume = self.monitor_volume.gain()
         s.output_device = self.output.currentData()
         s.monitor_device = self.monitor.currentData()
         s.audio_buffer = self.buffer.currentData()

@@ -91,6 +91,7 @@ class Settings:
     max_voices: int = 32
     output_device: str | None = None  # None = system default
     monitor_device: str | None = None  # optional second output (e.g. your headphones)
+    monitor_volume: float = 1.0  # headphones: "Also play on" / Linux virtual mic "hear sounds"
     stop_all_hotkey: str = ""
     update_mode: str = "ask"  # at startup: "ask", "auto" (install and restart) or "off"
     update_ytdlp: bool = True  # upgrade yt-dlp in the background once a day

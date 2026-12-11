@@ -25,7 +25,8 @@ from slamdeck.hotkeys import HotkeyManager
 
 
 class FakeEngine(AudioEngine):
-    def configure(self, devices, max_voices, master, buffer="normal", mic_device=None):
+    def configure(self, devices, max_voices, master, buffer="normal", mic_device=None,
+                  monitor=1.0):
         self.close()
         self.errors = []
         m = Mixer(max_voices)

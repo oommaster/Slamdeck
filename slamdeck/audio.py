@@ -96,6 +96,7 @@ class Mixer:
     def __init__(self, max_voices: int = 32):
         self.max_voices = max_voices
         self.master = 1.0
+        self.level = 1.0  # this output's own volume on top of master (headphones)
         self.mic: MicBuffer | None = None  # live mic mixed in (not affected by master)
         self._voices: list[Voice] = []
         self._lock = threading.Lock()
@@ -167,7 +168,7 @@ class Mixer:
                 if not v.finished:
                     alive.append(v)
             self._voices = alive
-            master = self.master
+            master = self.master * self.level
         out *= master
         if self.mic is not None:
             out += self.mic.read(frames)
@@ -259,11 +260,13 @@ class AudioEngine:
         self.underruns = 0  # times the sound card ran out of audio (heard as crackles)
 
     def configure(self, devices: list[str | None], max_voices: int, master: float,
-                  buffer: str = "normal", mic_device: str | None = None) -> None:
+                  buffer: str = "normal", mic_device: str | None = None,
+                  monitor: float = 1.0) -> None:
         """(Re)open one stream per device. None means the system default device.
 
         mic_device: a microphone mixed live into the first device only (so a monitor
         device plays just the sounds and you don't hear yourself).
+        monitor: extra volume for the devices after the first (your headphones).
         """
         self.close()
         self.errors = []
@@ -281,6 +284,7 @@ class AudioEngine:
             seen.add(dev)
             mixer = Mixer(max_voices)
             mixer.master = master
+            mixer.level = monitor if self._outputs else 1.0  # every output after the first
 
             def callback(outdata, frames, _time, status, mixer=mixer):
                 if status.output_underflow:
@@ -345,6 +349,11 @@ class AudioEngine:
     def set_master(self, value: float) -> None:
         for m in self.mixers:
             m.master = value
+
+    def set_monitor(self, value: float) -> None:
+        """Volume of the extra outputs (headphones), on top of master."""
+        for m in self.mixers[1:]:
+            m.level = value
 
     def play(self, key: str, data: np.ndarray, gain: float, mode: str,
              loop: bool = False) -> None:

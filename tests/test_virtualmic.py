@@ -188,3 +188,28 @@ def test_parse_monitor_sources():
         ("alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
          "Monitor of Built-in Audio Analog Stereo")
     ]
+
+
+def test_hear_volume_sets_the_headphone_loopback(monkeypatch):
+    fake = FakePactl()
+    monkeypatch.setattr(vm, "_pactl", fake)
+    mic = vm.VirtualMic()
+    mic.setup("default", hear_sounds=True)
+    assert mic.hear_module == 106
+    inputs = "Sink Input #7\n\tOwner Module: 104\nSink Input #8\n\tOwner Module: 106\n"
+    assert vm.parse_sink_input_for_module(inputs, 106) == 8
+    assert vm.parse_sink_input_for_module(inputs, 99) is None
+    monkeypatch.setattr(vm, "_pactl", lambda *a: (fake.calls.append(a), inputs)[1])
+    mic.set_hear_volume(0.4)
+    assert ("set-sink-input-volume", "8", "40%") in fake.calls
+    mic.teardown()
+    assert mic.hear_module is None
+
+
+def test_hear_volume_without_headphones_does_nothing(monkeypatch):
+    fake = FakePactl()
+    monkeypatch.setattr(vm, "_pactl", fake)
+    mic = vm.VirtualMic()
+    mic.setup(None, hear_sounds=False)
+    mic.set_hear_volume(0.5)
+    assert not any(c[0] == "set-sink-input-volume" for c in fake.calls)

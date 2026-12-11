@@ -32,7 +32,7 @@ A soundboard for Linux and Windows.
     - **Restart**: play it again from the beginning.
     - **Toggle**: stop it.
   - Master volume, maximum number of sounds at once, and a stop-all hotkey.
-  - Output device, plus an optional second device ("Also play on") so you can send sounds to a virtual mic and still hear them yourself.
+  - Output device, plus an optional second device ("Also play on") so you can send sounds to a virtual mic and still hear them yourself. **Headphone volume** sets how loud they are for you without changing what others hear (it also applies to the Linux virtual mic's "Hear the sounds").
 - **Auto-update**: Options → Updates → "When Slamdeck starts" lets you choose:
   - **Ask me before updating** (default): shows what's new and asks before installing.
   - **Update automatically**: installs the update and restarts without asking.

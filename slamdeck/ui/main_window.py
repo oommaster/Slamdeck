@@ -307,7 +307,13 @@ class MainWindow(QMainWindow):
             if s.monitor_device:
                 devices.append(s.monitor_device)
         mic = None if use_vmic else s.mic_passthrough_device
-        self.engine.configure(devices, s.max_voices, s.master_volume, s.audio_buffer, mic)
+        self.engine.configure(devices, s.max_voices, s.master_volume, s.audio_buffer, mic,
+                              monitor=s.monitor_volume)
+        if use_vmic:
+            try:
+                self.vmic.set_hear_volume(s.monitor_volume)
+            except virtualmic.VirtualMicError as exc:
+                messages.append(f"Headphone volume: {exc}")
         messages += self.engine.errors
         self.ptt.configure(s.ptt_key if s.ptt_enabled else "", s.ptt_release_delay)
         apply_theme(QApplication.instance(), s.theme)

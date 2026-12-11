@@ -134,6 +134,15 @@ def parse_sink_index(text: str, name: str) -> int | None:
     return None
 
 
+def parse_sink_input_for_module(text: str, module: int) -> int | None:
+    """Id of the sink input (`pactl list sink-inputs`) owned by loaded module `module`."""
+    for sid, block in _blocks(text, "Sink Input"):
+        owner = re.search(r"^\s*Owner Module:\s*(\d+)", block, re.M)
+        if owner and int(owner.group(1)) == module:
+            return sid
+    return None
+
+
 def parse_own_modules(text: str) -> list[int]:
     """Ids of loaded modules created by Slamdeck, from `pactl list short modules`."""
     ids = []
@@ -174,6 +183,7 @@ def set_stream_target(sink: str | None) -> None:
 class VirtualMic:
     def __init__(self) -> None:
         self.modules: list[int] = []
+        self.hear_module: int | None = None  # the loopback to your headphones
 
     @property
     def active(self) -> bool:
@@ -213,9 +223,18 @@ class VirtualMic:
             if headphones:
                 self._load("module-loopback", f"source={FX_SINK}.monitor", f"sink={headphones}",
                            "latency_msec=30")
+                self.hear_module = self.modules[-1]
         except VirtualMicError:
             self.teardown()
             raise
+
+    def set_hear_volume(self, gain: float) -> None:
+        """Volume of the sounds on your headphones (1.0 = 100%)."""
+        if self.hear_module is None:
+            return
+        sid = parse_sink_input_for_module(_pactl("list", "sink-inputs"), self.hear_module)
+        if sid is not None:
+            _pactl("set-sink-input-volume", str(sid), f"{round(gain * 100)}%")
 
     def route_own_streams(self) -> int:
         """Make sure this process's playback streams play into Slamdeck-Sounds.
@@ -245,3 +264,4 @@ class VirtualMic:
             except VirtualMicError:
                 pass
         self.modules = []
+        self.hear_module = None
