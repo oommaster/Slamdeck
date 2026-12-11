@@ -81,6 +81,7 @@ def test_falls_back_to_mme(windows):
     assert sd.opened == [2]
 
 
-def test_not_windows_uses_default_api():
+def test_not_windows_uses_default_api(monkeypatch):
+    monkeypatch.setattr(audio.sys, "platform", "linux")
     sd = FakeSD()
     assert audio._apis_to_try(sd) == [0]
