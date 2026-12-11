@@ -35,11 +35,20 @@ def find_cable(names: list[str], prefix: str = CABLE_OUTPUT_PREFIX) -> str | Non
 
 
 def installed(output_names: list[str] | None = None) -> bool:
+    """True if a VB-CABLE output shows up (on any of Windows' audio systems)."""
     if output_names is None:
-        from slamdeck.audio import output_devices
+        output_names = _all_output_names()
+    return find_cable(output_names) is not None or any("VB-Audio Virtual" in n
+                                                       for n in output_names)
 
-        output_names = output_devices()
-    return find_cable(output_names) is not None
+
+def _all_output_names() -> list[str]:
+    try:
+        import sounddevice as sd
+
+        return [d["name"] for d in sd.query_devices() if d["max_output_channels"] > 0]
+    except Exception:
+        return []
 
 
 def latest_pack(page_html: str) -> str:

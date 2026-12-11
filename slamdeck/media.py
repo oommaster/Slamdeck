@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import functools
+import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -13,6 +16,7 @@ SAMPLE_RATE = 48000
 CHANNELS = 2
 
 
+@functools.cache
 def ffmpeg_exe() -> str:
     """ffmpeg from PATH, else the copy bundled with imageio-ffmpeg."""
     found = shutil.which("ffmpeg")
@@ -41,6 +45,52 @@ def decode(path: str | Path) -> np.ndarray:
     data = np.frombuffer(proc.stdout, dtype=np.float32)
     usable = len(data) - len(data) % CHANNELS
     return data[:usable].reshape(-1, CHANNELS).copy()
+
+
+def cache_key(path: Path) -> str:
+    """Changes whenever the file is replaced or edited."""
+    st = path.stat()
+    return hashlib.sha1(f"{path.resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:20]
+
+
+def decode_cached(path: str | Path, cache_dir: Path) -> tuple[np.ndarray, str]:
+    """decode(), but kept on disk (16-bit) so the next start doesn't run ffmpeg again.
+
+    Returns (data, cache key). Starting ffmpeg once per sound is what made startup
+    slow, especially on Windows, where each process start is costly and scanned.
+    """
+    path = Path(path)
+    key = cache_key(path)
+    file = cache_dir / f"{key}.npy"
+    try:
+        stored = np.load(file)
+        if stored.dtype == np.int16 and stored.ndim == 2 and stored.shape[1] == CHANNELS:
+            return stored.astype(np.float32) / 32767, key
+    except (OSError, ValueError, EOFError):
+        pass
+    stored = (np.clip(decode(path), -1.0, 1.0) * 32767).round().astype(np.int16)
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp = file.with_name(f"{key}.{os.getpid()}.tmp")
+        with open(tmp, "wb") as fh:
+            np.save(fh, stored)
+        os.replace(tmp, file)
+    except OSError:
+        pass
+    return stored.astype(np.float32) / 32767, key
+
+
+def prune_cache(cache_dir: Path, keep: set[str]) -> int:
+    """Delete cached sounds whose key isn't in `keep`. Returns how many were removed."""
+    removed = 0
+    for f in cache_dir.glob("*"):
+        if f.stem not in keep:
+            try:
+                f.unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
 
 
 def duration(data: np.ndarray) -> float:

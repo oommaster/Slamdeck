@@ -165,6 +165,10 @@ class Library:
     def path(self) -> Path:
         return self.root / "library.json"
 
+    @property
+    def cache_dir(self) -> Path:
+        return self.root / "cache"  # decoded sounds, see media.decode_cached
+
     def sound_path(self, sound: Sound) -> Path:
         return self.sounds_dir / sound.file
 

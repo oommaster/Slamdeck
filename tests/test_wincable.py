@@ -47,3 +47,7 @@ def test_auto_configure_leaves_own_choice():
     assert wincable.auto_configure(s, OUTS, INS, OUTS[1], INS[1])
     assert s.output_device == "Headphones" and s.cable_configured
     assert not wincable.auto_configure(Settings(), OUTS[:2], INS, OUTS[1], INS[1])
+
+
+def test_installed_on_any_audio_system():
+    assert wincable.installed(["Speakers", "CABLE In 16 Ch (VB-Audio Virtual Cable)"])

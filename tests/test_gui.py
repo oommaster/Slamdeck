@@ -157,6 +157,8 @@ def test_main_window_features(tmp_path, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(sys, "platform", "win32")
         m.setattr(audio, "output_devices", lambda: ["Speakers", "CABLE Input (VB-Audio Virtual C"])
+        from slamdeck import wincable
+        m.setattr(wincable, "_all_output_names", lambda: ["Speakers", "CABLE Input (VB-Audio Virtual C"])
         m.setattr(audio, "input_devices", lambda: ["Mic", "CABLE Output (VB-Audio Virtual "])
         m.setattr(audio, "default_device_name", lambda kind: "Speakers" if kind == "output" else "Mic")
         win._setup_vbcable()

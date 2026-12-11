@@ -25,7 +25,7 @@ from slamdeck.audio import AudioEngine
 from slamdeck.boardio import BOARD_EXT, export_board, import_board, unique_path
 from slamdeck.config import APP_HOTKEYS, Library, Sound
 from slamdeck.hotkeys import HotkeyManager, PushToTalk
-from slamdeck.media import decode, prepare_clip
+from slamdeck.media import decode, decode_cached, prepare_clip, prune_cache
 from slamdeck.tasks import run_in_thread
 from slamdeck.ui.dialogs import SettingsDialog, SoundDialog
 from slamdeck.ui.grid import TILE_COLORS, SoundGrid
@@ -189,30 +189,59 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Global hotkeys unavailable: {hotkeys.error}")
         QTimer.singleShot(1500, self._startup_updates)
         QTimer.singleShot(800, self._first_run_offers)
+        QTimer.singleShot(3000, self._preload_modules)
 
     # ---- library / audio -------------------------------------------------
     def _load_all(self) -> None:
-        failed = []
-        for s in self.library.sounds:
+        """Decode and prepare every sound, several at once (each may start ffmpeg)."""
+        import os
+        from concurrent.futures import ThreadPoolExecutor
+
+        cache_dir = self.library.cache_dir
+        level = self.library.settings.normalize
+
+        def load(sound: Sound):
             try:
-                self._cache(s)
+                full, key = decode_cached(self.library.sound_path(sound), cache_dir)
+                clip, fx_error = self._build_clip(sound, full, level)
+                return full, key, clip, fx_error, None
             except Exception as exc:
-                failed.append(f"{s.name}: {exc}")
+                return None, None, None, None, exc
+
+        sounds = list(self.library.sounds)
+        with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as pool:
+            results = list(pool.map(load, sounds))
+        failed, keys = [], set()
+        for sound, (full, key, clip, fx_error, exc) in zip(sounds, results):
+            if exc is not None:
+                failed.append(f"{sound.name}: {exc}")
+                continue
+            self._full[sound.id], self._clips[sound.id] = full, clip
+            keys.add(key)
+            if fx_error:
+                self.statusBar().showMessage(f"Effects failed for {sound.name}: {fx_error}", 10000)
+        prune_cache(cache_dir, keys)
         if failed:
             QMessageBox.warning(self, "Some sounds could not be loaded", "\n".join(failed))
 
+    @staticmethod
+    def _build_clip(sound: Sound, full, level: bool):
+        """(clip, effects error or None). Safe to run off the UI thread."""
+        try:
+            return prepare_clip(full, sound.start, sound.end, sound.fade_in, sound.fade_out,
+                                sound.effects, level), None
+        except Exception as exc:  # effects failed: still play it, without them
+            return prepare_clip(full, sound.start, sound.end, sound.fade_in, sound.fade_out,
+                                level=level), exc
+
     def _cache(self, sound: Sound, reload: bool = False) -> None:
         if reload or sound.id not in self._full:
-            self._full[sound.id] = decode(self.library.sound_path(sound))
-        full = self._full[sound.id]
-        level = self.library.settings.normalize
-        try:
-            clip = prepare_clip(full, sound.start, sound.end, sound.fade_in, sound.fade_out,
-                                sound.effects, level)
-        except Exception as exc:  # effects failed: still play it, without them
-            clip = prepare_clip(full, sound.start, sound.end, sound.fade_in, sound.fade_out,
-                                level=level)
-            self.statusBar().showMessage(f"Effects failed for {sound.name}: {exc}", 10000)
+            self._full[sound.id], _ = decode_cached(self.library.sound_path(sound),
+                                                    self.library.cache_dir)
+        clip, fx_error = self._build_clip(sound, self._full[sound.id],
+                                          self.library.settings.normalize)
+        if fx_error:
+            self.statusBar().showMessage(f"Effects failed for {sound.name}: {fx_error}", 10000)
         self._clips[sound.id] = clip
 
     def trigger(self, sound_id: str) -> bool:
@@ -961,6 +990,27 @@ class MainWindow(QMainWindow):
         self._quitting = True
         self.close()
 
+    def _preload_modules(self) -> None:
+        """Import what Options and the other windows need, in the background.
+
+        In the Windows build each first import loads files that the virus scanner
+        checks, which made the first Options window slow to open.
+        """
+        import importlib
+
+        def work() -> None:
+            for name in ("mido", "rtmidi", "segno", "slamdeck.wincable", "slamdeck.ui.deps_dialog",
+                         "slamdeck.desktop", "slamdeck.sysdeps", "yt_dlp"):
+                try:
+                    importlib.import_module(name)
+                except Exception:
+                    pass
+            from slamdeck import midi
+
+            midi.input_ports()  # starts the MIDI backend once
+
+        run_in_thread(work, self)
+
     def _first_run_offers(self) -> None:
         self._offer_app_menu()
         self._offer_system_tools()
@@ -976,7 +1026,7 @@ class MainWindow(QMainWindow):
             return
         s = self.library.settings
         outputs = audio.output_devices()
-        if wincable.installed(outputs):
+        if wincable.installed():
             if wincable.auto_configure(s, outputs, audio.input_devices(),
                                        audio.default_device_name("output"),
                                        audio.default_device_name("input")):
