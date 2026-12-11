@@ -33,6 +33,8 @@ A soundboard for Linux and Windows.
     - **Toggle**: stop it.
   - Master volume, maximum number of sounds at once, and a stop-all hotkey.
   - Output device, plus an optional second device ("Also play on") so you can send sounds to a virtual mic and still hear them yourself. **Headphone volume** sets how loud they are for you without changing what others hear (it also applies to the Linux virtual mic's "Hear the sounds").
+  - The master and headphone volumes are also at the right end of the toolbar, and both change the sound while you drag them.
+  - **Windows audio**: WASAPI (the default, with less delay) or MME (the most compatible). If a device won't open with WASAPI, Slamdeck uses MME for it automatically.
 - **Auto-update**: Options → Updates → "When Slamdeck starts" lets you choose:
   - **Ask me before updating** (default): shows what's new and asks before installing.
   - **Update automatically**: installs the update and restarts without asking.
@@ -121,6 +123,7 @@ Layout:
 | `slamdeck/recorder.py` | recording from a mic or desktop audio |
 | `slamdeck/playback.py` | queue, cooldowns, random pick |
 | `slamdeck/backup.py` | daily backups, trash and restore |
+| `slamdeck/assets/` | app icon: `slamdeck.svg` (and `slamdeck-small.svg` for 16–32 px); `packaging/make_icons.py` renders the PNGs and `slamdeck.ico` from them |
 | `slamdeck/wincable.py` | Windows: download VB-CABLE's installer, then point the settings at the cable |
 | `slamdeck/tts.py` | text to speech (espeak-ng / Windows voices) |
 | `slamdeck/midi.py` | MIDI triggers and learn mode |

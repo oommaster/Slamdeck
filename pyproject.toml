@@ -28,5 +28,8 @@ slamdeck = "slamdeck.__main__:main"
 [tool.setuptools.packages.find]
 include = ["slamdeck*"]
 
+[tool.setuptools.package-data]
+slamdeck = ["assets/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -96,7 +96,7 @@ jobs:
           mkdir -p AppDir/usr/lib
           cp -a dist/Slamdeck AppDir/usr/lib/slamdeck
           cp packaging/linux/AppRun AppDir/AppRun
-          cp packaging/linux/slamdeck.desktop packaging/linux/slamdeck.svg AppDir/
+          cp packaging/linux/slamdeck.desktop slamdeck/assets/slamdeck.svg AppDir/
           ln -s slamdeck.svg AppDir/.DirIcon
           curl -sSfL -o appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage

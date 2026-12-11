@@ -11,11 +11,11 @@ from PySide6.QtGui import QAction, QColor, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QColorDialog, QDockWidget, QFileDialog,
     QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
-    QPushButton, QStyle, QSystemTrayIcon, QTabBar, QToolBar, QToolButton, QVBoxLayout,
+    QPushButton, QSystemTrayIcon, QTabBar, QToolBar, QToolButton, QVBoxLayout,
     QWidget,
 )
 
-from slamdeck import backup, updater, virtualmic
+from slamdeck import audio, backup, updater, virtualmic
 from slamdeck.midi import MidiListener
 from slamdeck.playback import Cooldowns, SoundQueue, pick_random
 from slamdeck.remote import RemoteServer, local_ip, new_token
@@ -30,6 +30,7 @@ from slamdeck.tasks import run_in_thread
 from slamdeck.ui.dialogs import SettingsDialog, SoundDialog
 from slamdeck.ui.grid import TILE_COLORS, SoundGrid
 from slamdeck.ui.record import RecordDialog
+from slamdeck.ui.widgets import VolumeControl
 from slamdeck.ui.youtube import YouTubeDialog
 
 AUDIO_FILTER = ("Audio/video (*.mp3 *.wav *.ogg *.opus *.flac *.m4a *.aac *.webm *.mp4 *.mkv);;"
@@ -156,6 +157,7 @@ class MainWindow(QMainWindow):
         options.setShortcut(QKeySequence("Ctrl+,"))
         options.triggered.connect(self.open_options)
         tb.addAction(options)
+        self._setup_quick_volume(tb)
         find = QAction(self)
         find.setShortcut(QKeySequence("Ctrl+F"))
         find.triggered.connect(lambda: self.search.setFocus())
@@ -327,6 +329,7 @@ class MainWindow(QMainWindow):
             else:
                 self.vmic.teardown()  # also clears leftovers from a crash
 
+        audio.set_windows_api(s.windows_audio)
         # Open our stream straight into the virtual mic's sound sink (or back to normal).
         virtualmic.set_stream_target(virtualmic.FX_SINK if use_vmic else None)
         if use_vmic:
@@ -344,6 +347,8 @@ class MainWindow(QMainWindow):
             except virtualmic.VirtualMicError as exc:
                 messages.append(f"Headphone volume: {exc}")
         messages += self.engine.errors
+        self._use_vmic = use_vmic
+        self._sync_quick_volume()
         self.ptt.configure(s.ptt_key if s.ptt_enabled else "", s.ptt_release_delay)
         apply_theme(QApplication.instance(), s.theme)
         self.grid.set_tile_size(s.tile_size)
@@ -953,10 +958,15 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             self.library.save()
             self.apply_settings()
+        else:  # undo the live volume preview
+            s = self.library.settings
+            self.preview_volume(s.master_volume, s.monitor_volume)
 
     # ---- tray -----------------------------------------------------------------------
     def _setup_tray(self) -> None:
-        icon = self.style().standardIcon(QStyle.SP_MediaVolume)
+        from slamdeck.ui.theme import app_icon
+
+        icon = app_icon()
         self.setWindowIcon(icon)
         self.tray = None
         if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -990,6 +1000,74 @@ class MainWindow(QMainWindow):
         self._quitting = True
         self.close()
 
+    # ---- volume ------------------------------------------------------------------
+    def _setup_quick_volume(self, tb: QToolBar) -> None:
+        """Master and headphone volume at the right end of the toolbar."""
+        from PySide6.QtWidgets import QLabel, QSizePolicy
+
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tb.addWidget(spacer)
+        s = self.library.settings
+        self.quick_master = VolumeControl(s.master_volume)
+        self.quick_monitor = VolumeControl(s.monitor_volume)
+        self._use_vmic = False
+        for label, ctl, tip, slot in (
+            ("Volume", self.quick_master, "Master volume: what everyone hears.",
+             self.set_master_volume),
+            ("Headphones", self.quick_monitor, "How loud the sounds are for you only "
+             "(“Also play on” or the virtual mic's “Hear the sounds”).", self.set_monitor_volume),
+        ):
+            ctl.slider.setFixedWidth(110)
+            ctl.box.setMinimumWidth(70)
+            ctl.setToolTip(tip)
+            ctl.slider.setToolTip(tip)
+            ctl.changed.connect(slot)
+            text = QLabel(f" {label} ")
+            text.setToolTip(tip)
+            tb.addWidget(text)
+            tb.addWidget(ctl)
+        # pactl is a process start per call: apply the Linux headphone volume after a pause.
+        self._hear_timer = QTimer(self)
+        self._hear_timer.setSingleShot(True)
+        self._hear_timer.setInterval(120)
+        self._hear_timer.timeout.connect(self._apply_hear_volume)
+
+    def preview_volume(self, master: float, monitor: float) -> None:
+        """Hear volumes right away without saving them (Options while it's open)."""
+        self.engine.set_master(master)
+        self.engine.set_monitor(monitor)
+        self._pending_hear = monitor
+        self._hear_timer.start()
+
+    def set_master_volume(self, gain: float) -> None:
+        self.library.settings.master_volume = gain
+        self.preview_volume(gain, self.library.settings.monitor_volume)
+        self._save_timer.start()
+
+    def set_monitor_volume(self, gain: float) -> None:
+        self.library.settings.monitor_volume = gain
+        self.preview_volume(self.library.settings.master_volume, gain)
+        self._save_timer.start()
+
+    def _apply_hear_volume(self) -> None:
+        if not self._use_vmic:
+            return
+        try:
+            self.vmic.set_hear_volume(self._pending_hear)
+        except virtualmic.VirtualMicError as exc:
+            self.statusBar().showMessage(f"Headphone volume: {exc}", 5000)
+
+    def _sync_quick_volume(self) -> None:
+        s = self.library.settings
+        self.quick_master.set_gain(s.master_volume)
+        self.quick_monitor.set_gain(s.monitor_volume)
+        has_headphones = bool(self.vmic.hear_module) if self._use_vmic else bool(s.monitor_device)
+        self.quick_monitor.setEnabled(has_headphones)
+        self.quick_monitor.slider.setToolTip(
+            "How loud the sounds are for you only." if has_headphones else
+            "Set “Also play on” in Options → Playback to hear sounds on a second device.")
+
     def _preload_modules(self) -> None:
         """Import what Options and the other windows need, in the background.
 
@@ -1012,6 +1090,15 @@ class MainWindow(QMainWindow):
         run_in_thread(work, self)
 
     def _first_run_offers(self) -> None:
+        import sys
+
+        if sys.platform == "linux":
+            from slamdeck import desktop
+
+            try:
+                desktop.refresh_icon()
+            except OSError:
+                pass
         self._offer_app_menu()
         self._offer_system_tools()
         self._setup_vbcable()

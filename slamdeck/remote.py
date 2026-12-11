@@ -114,8 +114,14 @@ class _Handler(BaseHTTPRequestHandler):
     def _route(self) -> None:
         url = urlparse(self.path)
         query = parse_qs(url.query)
-        if url.path == "/favicon.ico":
-            self._send(404, b"", "text/plain")
+        if url.path in ("/favicon.ico", "/icon.png"):  # public: it's only the app icon
+            from slamdeck import ASSETS
+
+            size = 64 if url.path == "/favicon.ico" else 256
+            try:
+                self._send(200, (ASSETS / f"icon-{size}.png").read_bytes(), "image/png")
+            except OSError:
+                self._send(404, b"", "text/plain")
             return
         if not self._authorized(query):
             self._send(403, b"Forbidden: open the link from Slamdeck's Options.", "text/plain")
@@ -148,6 +154,7 @@ PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Slamdeck</title>
+<link rel="icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/icon.png">
 <style>
  html,body{touch-action:manipulation}
  body{margin:0;font-family:system-ui,sans-serif;background:#16181d;color:#eee;

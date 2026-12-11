@@ -60,3 +60,9 @@ def test_page_blocks_double_tap_zoom():
     from slamdeck.remote import PAGE
 
     assert "touch-action:manipulation" in PAGE and "maximum-scale=1" in PAGE
+
+
+def test_icon_needs_no_key(server):
+    status, body = req(server, "/favicon.ico", key=None)
+    assert status == 200 and body[:8] == b"\x89PNG\r\n\x1a\n"
+    assert req(server, "/icon.png", key=None)[0] == 200

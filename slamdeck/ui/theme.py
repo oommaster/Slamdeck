@@ -36,3 +36,15 @@ def apply_theme(app: QApplication, theme: str) -> None:
         return
     app.setStyle("Fusion")
     app.setPalette(_dark_palette() if theme == "dark" else app.style().standardPalette())
+
+
+def app_icon():
+    """Slamdeck's icon, in every size we ship (window, taskbar, tray)."""
+    from PySide6.QtGui import QIcon
+
+    from slamdeck import ASSETS
+
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256):
+        icon.addFile(str(ASSETS / f"icon-{size}.png"))
+    return icon

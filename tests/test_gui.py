@@ -150,6 +150,17 @@ def test_main_window_features(tmp_path, monkeypatch):
     from slamdeck import sysdeps
     from slamdeck.ui.deps_dialog import DepsDialog
     x = DepsDialog(list(sysdeps.COMPONENTS), win); x.show(); app.processEvents(); x.reject()
+    # Quick volume controls: change the engine right away and the saved settings.
+    win.quick_master.set_gain(0.5); win.quick_master.changed.emit(0.5)
+    assert lib.settings.master_volume == 0.5 and engine.mixers[0].master == 0.5
+    assert not win.quick_monitor.isEnabled()  # no "Also play on" device
+    sd = SettingsDialog(lib.settings, lib, hk, win, on_check_updates=lambda: None)
+    sd.master.set_gain(0.2); sd.master.changed.emit(0.2)
+    assert engine.mixers[0].master == 0.2 and lib.settings.master_volume == 0.5  # preview only
+    sd.reject()
+    win.preview_volume(lib.settings.master_volume, lib.settings.monitor_volume)
+    assert engine.mixers[0].master == 0.5
+    win.set_master_volume(1.0)
     from slamdeck.ui.deps_dialog import CableDialog
     x = CableDialog(win); x.show(); app.processEvents(); x.reject()
     # Windows: once VB-CABLE shows up, Slamdeck plays into it and you hear it on the speakers.

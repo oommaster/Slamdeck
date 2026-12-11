@@ -12,12 +12,12 @@ from pathlib import Path
 
 ENTRY_NAME = "slamdeck.desktop"
 ICON_NAME = "slamdeck"
-ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <rect x="8" y="8" width="240" height="240" rx="48" fill="#1565c0"/>
-  <path d="M60 104h36l48-40v128l-48-40H60z" fill="#fff"/>
-  <path d="M168 92c18 18 18 54 0 72M188 72c30 30 30 82 0 112" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round"/>
-</svg>
-"""
+
+
+def icon_svg() -> str:
+    from slamdeck import ASSETS
+
+    return (ASSETS / "slamdeck.svg").read_text(encoding="utf-8")
 
 
 def _data_home() -> Path:
@@ -80,7 +80,7 @@ def add(exe: str | None = None) -> None:
     entry, icon = entry_path(), icon_path()
     entry.parent.mkdir(parents=True, exist_ok=True)
     icon.parent.mkdir(parents=True, exist_ok=True)
-    icon.write_text(ICON_SVG, encoding="utf-8")
+    icon.write_text(icon_svg(), encoding="utf-8")
     tmp = entry.with_suffix(".tmp")
     tmp.write_text(entry_text(exe), encoding="utf-8")
     tmp.chmod(0o755)
@@ -105,3 +105,33 @@ def refresh_if_moved(exe: str | None = None) -> bool:
         add(exe)
         return True
     return False
+
+
+def refresh_icon() -> bool:
+    """Keep an existing menu entry's icon current (it changes with updates).
+
+    Also moves entries made by older install.sh versions, which used a generic icon,
+    to Slamdeck's own. True if anything changed.
+    """
+    try:
+        text = entry_path().read_text(encoding="utf-8")
+    except OSError:
+        return False
+    changed = False
+    if "Icon=audio-x-generic" in text:
+        tmp = entry_path().with_suffix(".tmp")
+        tmp.write_text(text.replace("Icon=audio-x-generic", f"Icon={ICON_NAME}"), encoding="utf-8")
+        os.replace(tmp, entry_path())
+        changed = True
+    if f"Icon={ICON_NAME}" in text or changed:
+        svg = icon_svg()
+        icon = icon_path()
+        try:
+            current = icon.read_text(encoding="utf-8")
+        except OSError:
+            current = None
+        if current != svg:
+            icon.parent.mkdir(parents=True, exist_ok=True)
+            icon.write_text(svg, encoding="utf-8")
+            changed = True
+    return changed

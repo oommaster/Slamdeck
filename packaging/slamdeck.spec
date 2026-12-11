@@ -5,6 +5,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 datas = collect_data_files("imageio_ffmpeg")  # the bundled ffmpeg.exe
 datas += collect_data_files("_sounddevice_data")  # PortAudio DLL
+datas += [("../slamdeck/assets", "slamdeck/assets")]  # app icon (window, tray, menu entry)
 hidden = (
     collect_submodules("yt_dlp")
     + collect_submodules("pynput")
@@ -29,5 +30,6 @@ exe = EXE(
     name="Slamdeck",
     console=False,
     upx=False,
+    icon="../slamdeck/assets/slamdeck.ico",
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="Slamdeck", upx=False)

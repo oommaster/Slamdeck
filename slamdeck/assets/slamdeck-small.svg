@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Simplified Slamdeck icon for 16-32 px: bigger pads, no glow or bolt. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c4dff"/>
+      <stop offset="1" stop-color="#e5397f"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="256" height="256" rx="56" fill="url(#bg)"/>
+  <g fill="#ffffff" fill-opacity="0.45">
+    <rect x="32" y="32" width="56" height="56" rx="10"/>
+    <rect x="100" y="32" width="56" height="56" rx="10"/>
+    <rect x="168" y="32" width="56" height="56" rx="10"/>
+    <rect x="32" y="100" width="56" height="56" rx="10"/>
+    <rect x="168" y="100" width="56" height="56" rx="10"/>
+    <rect x="32" y="168" width="56" height="56" rx="10"/>
+    <rect x="100" y="168" width="56" height="56" rx="10"/>
+    <rect x="168" y="168" width="56" height="56" rx="10"/>
+  </g>
+  <rect x="100" y="100" width="56" height="56" rx="10" fill="#ffd740"/>
+</svg>

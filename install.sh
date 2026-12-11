@@ -33,14 +33,15 @@ echo "==> Adding the 'slamdeck' command"
 mkdir -p ~/.local/bin
 ln -sf "$APP_DIR/.venv/bin/slamdeck" ~/.local/bin/slamdeck
 
-mkdir -p ~/.local/share/applications
+mkdir -p ~/.local/share/applications ~/.local/share/icons/hicolor/scalable/apps
+cp "$APP_DIR/slamdeck/assets/slamdeck.svg" ~/.local/share/icons/hicolor/scalable/apps/slamdeck.svg
 cat > ~/.local/share/applications/slamdeck.desktop <<EOF
 [Desktop Entry]
 Type=Application
 Name=Slamdeck
 Comment=Soundboard
 Exec=$APP_DIR/.venv/bin/slamdeck
-Icon=audio-x-generic
+Icon=slamdeck
 Categories=AudioVideo;Audio;
 Terminal=false
 EOF

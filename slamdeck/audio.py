@@ -8,6 +8,7 @@ at the same time.
 
 from __future__ import annotations
 
+import sys
 import threading
 
 import numpy as np
@@ -176,16 +177,40 @@ class Mixer:
         return out
 
 
-def _devices(sd, kind: str) -> list[tuple[int, str]]:
-    """(index, name) of devices of one kind, on the default host API only.
+# Windows audio system: "wasapi" (less delay) or "mme" (oldest, most compatible).
+_windows_api = "wasapi"
+_API_NAMES = {"wasapi": "Windows WASAPI", "mme": "MME"}
+
+
+def set_windows_api(name: str) -> None:
+    global _windows_api
+    _windows_api = name if name in _API_NAMES else "wasapi"
+
+
+def _hostapi(sd, api: str | None = None):
+    """Index of the host API to use: on Windows the chosen one, elsewhere the default."""
+    if sys.platform == "win32":
+        wanted = _API_NAMES[api or _windows_api]
+        try:
+            for i, h in enumerate(sd.query_hostapis()):
+                if h["name"] == wanted:
+                    return i
+        except Exception:
+            pass
+    try:
+        return sd.default.hostapi
+    except Exception:
+        return None
+
+
+def _devices(sd, kind: str, hostapi="chosen") -> list[tuple[int, str]]:
+    """(index, name) of devices of one kind, on one host API.
 
     Windows lists every device once per host API (MME, DirectSound, WASAPI...), and
     opening by name then fails as ambiguous; sticking to one host API avoids that.
     """
-    try:
-        hostapi = sd.default.hostapi
-    except Exception:
-        hostapi = None
+    if hostapi == "chosen":
+        hostapi = _hostapi(sd)
     out = []
     for i, d in enumerate(sd.query_devices()):
         if d[f"max_{kind}_channels"] > 0 and (hostapi is None or d["hostapi"] == hostapi):
@@ -193,12 +218,37 @@ def _devices(sd, kind: str) -> list[tuple[int, str]]:
     return out
 
 
-def resolve_device(sd, name: str | None, kind: str):
-    """A device index for `name` (None = the system default)."""
-    if name is None:
+def match_name(saved: str | None, names: list[str]) -> str | None:
+    """The device in `names` that `saved` refers to.
+
+    Exact match first. Otherwise one name may be a cut-off version of the other: MME
+    shortens names to 31 characters ("CABLE Input (VB-Audio Virtual C") while WASAPI
+    gives them in full, so settings saved under one still work under the other.
+    """
+    if not saved:
         return None
-    for index, dev_name in _devices(sd, kind):
-        if dev_name == name:
+    if saved in names:
+        return saved
+    close = [n for n in names if n.startswith(saved) or saved.startswith(n)]
+    return close[0] if len(close) == 1 else None
+
+
+def resolve_device(sd, name: str | None, kind: str, hostapi="chosen"):
+    """A device index for `name` (None = the system default)."""
+    if hostapi == "chosen":
+        hostapi = _hostapi(sd)
+    devices = _devices(sd, kind, hostapi)
+    if name is None:
+        try:
+            if hostapi is not None and hostapi != sd.default.hostapi:
+                index = sd.query_hostapis(hostapi)[f"default_{kind}_device"]
+                return index if index >= 0 else None
+        except Exception:
+            pass
+        return None
+    found = match_name(name, [n for _, n in devices])
+    for index, dev_name in devices:
+        if dev_name == found:
             return index
     raise ValueError(f"'{name}' is not connected")
 
@@ -228,15 +278,43 @@ def default_device_name(kind: str) -> str | None:
     try:
         import sounddevice as sd
 
-        return sd.query_devices(kind=kind)["name"]
+        index = resolve_device(sd, None, kind)
+        return sd.query_devices(index if index is not None else None, kind=kind)["name"]
     except Exception:
         return None
 
 
-def _extra(sd):
+def _apis_to_try(sd) -> list:
+    """The chosen host API, then MME as a fallback if WASAPI won't open a device."""
+    first = _hostapi(sd)
+    apis = [first]
+    if sys.platform == "win32" and _windows_api != "mme":
+        mme = _hostapi(sd, "mme")
+        if mme != first:
+            apis.append(mme)
+    return apis
+
+
+def _open_stream(sd, cls, name: str | None, kind: str, **kwargs):
+    """Open and start a stream on `name`, trying each host API in turn."""
+    error = None
+    for hostapi in _apis_to_try(sd):
+        try:
+            stream = cls(device=resolve_device(sd, name, kind, hostapi),
+                         extra_settings=_extra(sd, hostapi), **kwargs)
+            stream.start()
+            return stream
+        except Exception as exc:
+            error = error or exc
+    raise error
+
+
+def _extra(sd, hostapi="chosen"):
     """On Windows WASAPI, let the system convert sample rates (else 48 kHz may fail)."""
+    if hostapi == "chosen":
+        hostapi = _hostapi(sd)
     try:
-        if sd.query_hostapis(sd.default.hostapi)["name"] == "Windows WASAPI":
+        if hostapi is not None and sd.query_hostapis(hostapi)["name"] == "Windows WASAPI":
             return sd.WasapiSettings(auto_convert=True)
     except Exception:
         pass
@@ -292,12 +370,11 @@ class AudioEngine:
                 outdata[:] = mixer.render(frames)
 
             try:
-                stream = sd.OutputStream(
-                    samplerate=SAMPLE_RATE, channels=CHANNELS, dtype="float32",
-                    device=resolve_device(sd, dev, "output"), callback=callback,
-                    blocksize=blocksize, latency=latency, extra_settings=_extra(sd),
+                stream = _open_stream(
+                    sd, sd.OutputStream, dev, "output", samplerate=SAMPLE_RATE,
+                    channels=CHANNELS, dtype="float32", callback=callback,
+                    blocksize=blocksize, latency=latency,
                 )
-                stream.start()
             except Exception as exc:
                 self.errors.append(f"Could not open '{dev or 'default'}': {exc}")
                 continue
@@ -307,21 +384,26 @@ class AudioEngine:
 
     def _open_mic(self, sd, name: str, blocksize: int, latency: float) -> None:
         buf = MicBuffer(target=blocksize * 2)
-        try:
-            index = resolve_device(sd, name, "input")
-            channels = min(int(sd.query_devices(index)["max_input_channels"]), CHANNELS)
 
-            def callback(indata, _frames, _time, _status):
-                buf.write(indata)
+        def callback(indata, _frames, _time, _status):
+            buf.write(indata)
 
-            stream = sd.InputStream(
-                samplerate=SAMPLE_RATE, channels=channels, dtype="float32", device=index,
-                callback=callback, blocksize=blocksize, latency=latency,
-                extra_settings=_extra(sd),
-            )
-            stream.start()
-        except Exception as exc:
-            self.errors.append(f"Could not open mic '{name}': {exc}")
+        stream, error = None, None
+        for hostapi in _apis_to_try(sd):
+            try:
+                index = resolve_device(sd, name, "input", hostapi)
+                channels = min(int(sd.query_devices(index)["max_input_channels"]), CHANNELS)
+                stream = sd.InputStream(
+                    samplerate=SAMPLE_RATE, channels=channels, dtype="float32", device=index,
+                    callback=callback, blocksize=blocksize, latency=latency,
+                    extra_settings=_extra(sd, hostapi),
+                )
+                stream.start()
+                break
+            except Exception as exc:
+                stream, error = None, error or exc
+        if stream is None:
+            self.errors.append(f"Could not open mic '{name}': {error}")
             return
         self._mic_stream = stream
         self._outputs[0][0].mic = buf

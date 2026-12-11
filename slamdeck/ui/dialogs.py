@@ -342,6 +342,12 @@ class SettingsDialog(QDialog):
         self.max_voices.setValue(settings.max_voices)
         self.master = VolumeControl(settings.master_volume)
         self.monitor_volume = VolumeControl(settings.monitor_volume)
+        if hasattr(parent, "preview_volume"):  # hear changes while dragging
+            def preview(_gain: float) -> None:
+                parent.preview_volume(self.master.gain(), self.monitor_volume.gain())
+
+            self.master.changed.connect(preview)
+            self.monitor_volume.changed.connect(preview)
         self.monitor_volume.box.setToolTip("How loud the sounds are on your headphones (“Also play "
                                        "on”, or the virtual mic's “Hear the sounds”). Doesn't "
                                        "change what others hear.")
@@ -361,6 +367,14 @@ class SettingsDialog(QDialog):
         form.addRow("Max sounds at once", self.max_voices)
         form.addRow("Master volume", self.master)
         form.addRow("Audio buffer", self.buffer)
+        self.windows_audio = QComboBox()
+        self.windows_audio.addItem("WASAPI - less delay", "wasapi")
+        self.windows_audio.addItem("MME - most compatible", "mme")
+        self.windows_audio.setCurrentIndex(max(self.windows_audio.findData(settings.windows_audio), 0))
+        self.windows_audio.setToolTip("Which Windows audio system plays the sounds. Try MME if "
+                                      "a device won't open or sounds are distorted.")
+        if sys.platform == "win32":
+            form.addRow("Windows audio", self.windows_audio)
         form.addRow("Output device", self.output)
         form.addRow("Also play on", self.monitor)
         form.addRow("Headphone volume", self.monitor_volume)
@@ -704,10 +718,13 @@ class SettingsDialog(QDialog):
 
     @staticmethod
     def _device_combo(devices: list[str], current: str | None, none_label: str) -> QComboBox:
+        from slamdeck.audio import match_name
+
         box = QComboBox()
         box.addItem(none_label, None)
         for name in devices:
             box.addItem(name, name)
+        current = match_name(current, devices) or current  # same device, other audio system
         if current and current not in devices:
             box.addItem(f"{current} (missing)", current)
         idx = box.findData(current)
@@ -760,6 +777,7 @@ class SettingsDialog(QDialog):
         s.output_device = self.output.currentData()
         s.monitor_device = self.monitor.currentData()
         s.audio_buffer = self.buffer.currentData()
+        s.windows_audio = self.windows_audio.currentData()
         s.virtual_mic = self.vmic.isChecked()
         if virtualmic.available():
             s.virtual_mic_source = self.vmic_source.currentData()

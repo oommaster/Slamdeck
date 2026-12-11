@@ -50,8 +50,19 @@ def run(argv: list[str]) -> int:
     from slamdeck.hotkeys import HotkeyManager
     from slamdeck.ui.main_window import MainWindow
 
+    if sys.platform == "win32":  # group the taskbar button under our own icon, not Python's
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("oommaster.Slamdeck")
+        except Exception:
+            pass
     app = QApplication(argv)
     app.setApplicationName("Slamdeck")
+    app.setDesktopFileName("slamdeck")  # Wayland: match the menu entry (and its icon)
+    from slamdeck.ui.theme import app_icon
+
+    app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)  # the window may live on in the tray
 
     library = Library.load()

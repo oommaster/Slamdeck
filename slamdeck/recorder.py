@@ -104,13 +104,14 @@ class Recorder:
         else:
             import sounddevice as sd
 
-            from slamdeck.audio import resolve_device
+            from slamdeck.audio import _extra, resolve_device
 
             index = resolve_device(sd, source.id, "input")
             channels = min(int(sd.query_devices(index)["max_input_channels"]), CHANNELS)
             self._stream = sd.InputStream(
                 samplerate=SAMPLE_RATE, channels=channels, dtype="float32", device=index,
                 callback=lambda indata, *_: self._add(indata.copy()),
+                extra_settings=_extra(sd),
             )
             self._stream.start()
 
