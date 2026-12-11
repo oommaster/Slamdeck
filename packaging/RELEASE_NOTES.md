@@ -1,5 +1,7 @@
 ## What's new
-- New **Headphone volume** in Options → Playback: sets how loud the sounds are for you, without changing what others hear through the virtual cable or virtual mic. Works with "Also play on" and with the Linux virtual mic's "Hear the sounds on my headphones".
+- Faster startup: sounds are kept ready in a cache, so Slamdeck no longer converts every sound each time it starts. The first start after updating still converts them, several at once.
+- The Options window opens faster the first time.
+- Windows: VB-CABLE is found more reliably once it's installed. (It doesn't show up inside a remote desktop session; check on the PC itself.)
 
 ## Download
 - **Windows:** `Slamdeck-…-setup.exe`. It isn't code-signed, so if Windows warns you, click "More info" → "Run anyway".
