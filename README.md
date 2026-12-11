@@ -79,7 +79,7 @@ ffmpeg is used from your `PATH` if it is installed. If not, the copy bundled wit
 ### Playing into a voice chat (virtual mic)
 
 - **Linux (built in):** go to Options → Microphone and tick **Create a virtual microphone**. Pick your real mic under "Mix in my mic". In Discord or your game, choose **Slamdeck-Microphone** as the input device. Others hear your voice and your sounds, and you hear the sounds but not yourself. Turn off Discord's noise suppression, or it may filter the sounds out. This needs `pactl`, which works with PipeWire or PulseAudio (`sudo apt install pulseaudio-utils`). The virtual devices are removed when Slamdeck closes.
-- **Windows:** install a virtual cable such as VB-Audio Cable. In Options → Playback, set **Output device** to `CABLE Input` and **Also play on** to your headphones. In Options → Microphone, choose your mic under **Mix my mic into the output**. Then pick `CABLE Output` as the mic in your chat app.
+- **Windows:** this needs the free virtual cable [VB-CABLE](https://vb-cable.com) by VB-Audio (donationware). On first start, Slamdeck offers to download it from vb-audio.com and open its installer. You can also do this later from Options → Microphone. Restart your PC after installing it. Slamdeck then sets itself up: it plays into `CABLE Input`, you hear the sounds on your usual speakers, and your default mic is mixed in. Pick `CABLE Output` as the mic in your chat app. To set it up by hand: Options → Playback, **Output device** `CABLE Input`, **Also play on** your headphones; Options → Microphone, **Mix my mic into the output**.
 
 ### Crackling?
 
@@ -121,6 +121,7 @@ Layout:
 | `slamdeck/recorder.py` | recording from a mic or desktop audio |
 | `slamdeck/playback.py` | queue, cooldowns, random pick |
 | `slamdeck/backup.py` | daily backups, trash and restore |
+| `slamdeck/wincable.py` | Windows: download VB-CABLE's installer, then point the settings at the cable |
 | `slamdeck/tts.py` | text to speech (espeak-ng / Windows voices) |
 | `slamdeck/midi.py` | MIDI triggers and learn mode |
 | `slamdeck/remote.py` | the phone remote (small web server, key-protected) |

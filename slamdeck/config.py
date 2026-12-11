@@ -120,7 +120,8 @@ class Settings:
     midi_enabled: bool = False
     midi_port: str | None = None  # None = listen to every MIDI input
     backup_keep: int = 14  # daily library backups to keep
-    deps_dont_ask: bool = False  # Linux: stop offering to install optional system tools
+    deps_dont_ask: bool = False  # stop offering to install optional tools (Linux) / VB-CABLE (Windows)
+    cable_configured: bool = False  # Windows: settings were pointed at VB-CABLE once it appeared
     settings_rev: int = 0  # bumped when a saved default needs migrating (see from_dict)
     menu_asked: bool = False  # AppImage: we've offered to add it to the app menu
 

@@ -149,6 +149,20 @@ def test_main_window_features(tmp_path, monkeypatch):
     from slamdeck import sysdeps
     from slamdeck.ui.deps_dialog import DepsDialog
     x = DepsDialog(list(sysdeps.COMPONENTS), win); x.show(); app.processEvents(); x.reject()
+    from slamdeck.ui.deps_dialog import CableDialog
+    x = CableDialog(win); x.show(); app.processEvents(); x.reject()
+    # Windows: once VB-CABLE shows up, Slamdeck plays into it and you hear it on the speakers.
+    from slamdeck import audio
+    with monkeypatch.context() as m:
+        m.setattr(sys, "platform", "win32")
+        m.setattr(audio, "output_devices", lambda: ["Speakers", "CABLE Input (VB-Audio Virtual C"])
+        m.setattr(audio, "input_devices", lambda: ["Mic", "CABLE Output (VB-Audio Virtual "])
+        m.setattr(audio, "default_device_name", lambda kind: "Speakers" if kind == "output" else "Mic")
+        win._setup_vbcable()
+    s = lib.settings
+    assert (s.output_device, s.monitor_device, s.mic_passthrough_device) == \
+        ("CABLE Input (VB-Audio Virtual C", "Speakers", "Mic") and s.cable_configured
+    s.output_device = s.monitor_device = s.mic_passthrough_device = None
     # AppImage menu: the settings button adds and removes the entry.
     monkeypatch.setenv("APPIMAGE", str(tmp_path / "Slamdeck.AppImage"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))

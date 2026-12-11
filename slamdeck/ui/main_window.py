@@ -958,6 +958,43 @@ class MainWindow(QMainWindow):
     def _first_run_offers(self) -> None:
         self._offer_app_menu()
         self._offer_system_tools()
+        self._setup_vbcable()
+
+    def _setup_vbcable(self) -> None:
+        """Windows: use VB-CABLE once it's installed, or offer to install it."""
+        import sys
+
+        from slamdeck import audio, wincable
+
+        if sys.platform != "win32":
+            return
+        s = self.library.settings
+        outputs = audio.output_devices()
+        if wincable.installed(outputs):
+            if wincable.auto_configure(s, outputs, audio.input_devices(),
+                                       audio.default_device_name("output"),
+                                       audio.default_device_name("input")):
+                self.library.save()
+                if s.output_device and s.output_device.startswith(wincable.CABLE_OUTPUT_PREFIX):
+                    self.apply_settings()
+                    QMessageBox.information(
+                        self, "VB-CABLE is ready",
+                        "Slamdeck now plays into VB-CABLE, and you still hear the sounds on "
+                        f"{s.monitor_device or 'your speakers'}."
+                        + (f" Your mic ({s.mic_passthrough_device}) is mixed in too."
+                           if s.mic_passthrough_device else "")
+                        + "\n\nIn Discord or your game, choose “CABLE Output” as the input "
+                        "device. You can change this in Options → Playback and Microphone.")
+            return
+        if s.deps_dont_ask or not self.isVisible():
+            return
+        from slamdeck.ui.deps_dialog import CableDialog
+
+        dlg = CableDialog(self)
+        dlg.exec()
+        if dlg.dont_ask.isChecked():
+            s.deps_dont_ask = True
+            self.library.save()
 
     def _offer_app_menu(self) -> None:
         """AppImage: offer once to add Slamdeck to the app menu; follow the file if moved."""

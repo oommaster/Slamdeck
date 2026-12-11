@@ -222,6 +222,16 @@ def input_devices() -> list[str]:
         return []
 
 
+def default_device_name(kind: str) -> str | None:
+    """Name of the system default output or input device ("output" / "input")."""
+    try:
+        import sounddevice as sd
+
+        return sd.query_devices(kind=kind)["name"]
+    except Exception:
+        return None
+
+
 def _extra(sd):
     """On Windows WASAPI, let the system convert sample rates (else 48 kHz may fail)."""
     try:

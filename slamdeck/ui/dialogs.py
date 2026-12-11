@@ -420,6 +420,11 @@ class SettingsDialog(QDialog):
                                "hotkey is set in its Edit window."))
         return tab
 
+    def _install_cable(self) -> None:
+        from slamdeck.ui.deps_dialog import CableDialog
+
+        CableDialog(self, show_dont_ask=False).exec()
+
     def _mic_tab(self, settings: Settings) -> QWidget:
         tab = QWidget()
         lay = QVBoxLayout(tab)
@@ -438,6 +443,12 @@ class SettingsDialog(QDialog):
                     "tab set Output device to “CABLE Input” and Also play on to your "
                     "headphones. Pick your mic below under “Mix my mic into the output”. "
                     "In Discord choose “CABLE Output” as your input device."))
+                from slamdeck import wincable
+
+                if not wincable.installed():
+                    btn = QPushButton("Download and install VB-CABLE…")
+                    btn.clicked.connect(self._install_cable)
+                    lay.addWidget(btn)
             else:
                 lay.addWidget(self._hint("Needs pactl (PipeWire or PulseAudio): "
                                          "sudo apt install pulseaudio-utils"))
