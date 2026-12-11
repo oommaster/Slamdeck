@@ -1,7 +1,5 @@
 ## What's new
-- Faster startup: sounds are kept ready in a cache, so Slamdeck no longer converts every sound each time it starts. The first start after updating still converts them, several at once.
-- The Options window opens faster the first time.
-- Windows: VB-CABLE is found more reliably once it's installed. (It doesn't show up inside a remote desktop session; check on the PC itself.)
+- Windows: Options → Microphone no longer shows the Linux-only virtual mic settings greyed out. To mix your mic in with the sounds, use "Mix my mic into the output".
 
 ## Download
 - **Windows:** `Slamdeck-…-setup.exe`. It isn't code-signed, so if Windows warns you, click "More info" → "Run anyway".
