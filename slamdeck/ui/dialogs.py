@@ -444,10 +444,12 @@ class SettingsDialog(QDialog):
             self.vmic.setEnabled(False)
             if sys.platform == "win32":
                 lay.addWidget(self._hint(
-                    "On Windows: install a virtual cable (e.g. VB-Audio Cable). On the Playback "
-                    "tab set Output device to “CABLE Input” and Also play on to your "
-                    "headphones. Pick your mic below under “Mix my mic into the output”. "
-                    "In Discord choose “CABLE Output” as your input device."))
+                    "To get your sounds into Discord or a game, Slamdeck uses the free virtual "
+                    "cable VB-CABLE. Once it's installed: on the Playback tab, Output device is "
+                    "“CABLE Input” and Also play on is your headphones; below, pick your mic "
+                    "under “Mix my mic into the output”. In Discord choose “CABLE Output” as "
+                    "your input device. (Slamdeck sets this up by itself the first time it "
+                    "finds the cable.)"))
                 from slamdeck import wincable
 
                 if not wincable.installed():
@@ -472,11 +474,16 @@ class SettingsDialog(QDialog):
                 idx = self.vmic_source.count() - 1
             self.vmic_source.setCurrentIndex(max(idx, 0))
 
-        form = QFormLayout()
-        form.addRow("Mix in my mic", self.vmic_source)
-        lay.addWidget(self.vmic)
-        lay.addLayout(form)
-        lay.addWidget(self.vmic_hear)
+        if sys.platform != "win32":  # the virtual mic is Linux-only: don't show it greyed out
+            form = QFormLayout()
+            form.addRow("Mix in my mic", self.vmic_source)
+            lay.addWidget(self.vmic)
+            lay.addLayout(form)
+            lay.addWidget(self.vmic_hear)
+        else:
+            for w in (self.vmic, self.vmic_source, self.vmic_hear):
+                w.setParent(tab)
+                w.hide()
         if virtualmic.available():
             lay.addWidget(self._hint(
                 f"Your sounds and your real mic are combined into “{virtualmic.MIC_LABEL}”. "
@@ -491,8 +498,9 @@ class SettingsDialog(QDialog):
         pass_form.addRow("Mix my mic into the output", self.passthrough)
         lay.addLayout(pass_form)
         lay.addWidget(self._hint("Sends your mic to the Output device along with the sounds "
-                                 "(not to “Also play on”, so you don't hear yourself). Not "
-                                 "needed with the virtual microphone above."))
+                                 "(not to “Also play on”, so you don't hear yourself)."
+                                 + ("" if sys.platform == "win32"
+                                    else " Not needed with the virtual microphone above.")))
 
         ptt_box = QGroupBox("Push-to-talk")
         ptt_lay = QFormLayout(ptt_box)
