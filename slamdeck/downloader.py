@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal
@@ -14,8 +15,34 @@ class _Cancelled(Exception):
     pass
 
 
-def download_audio(url: str, dest: Path, progress=None, should_cancel=None) -> tuple[Path, str]:
-    """Download the best audio stream of `url` into `dest`. Returns (file path, title)."""
+# Browsers whose YouTube sign-in yt-dlp can borrow (keys are yt-dlp's names).
+COOKIE_BROWSERS = {
+    "firefox": "Firefox",
+    "chrome": "Chrome",
+    "edge": "Edge",
+    "brave": "Brave",
+    "opera": "Opera",
+    "vivaldi": "Vivaldi",
+    "chromium": "Chromium",
+}
+if sys.platform == "darwin":
+    COOKIE_BROWSERS["safari"] = "Safari"
+
+
+def needs_sign_in(msg: str) -> bool:
+    """True if YouTube refused because the video is age-restricted (or it wants
+    proof you aren't a bot): both are fixed by downloading while signed in."""
+    msg = msg.lower()
+    return any(k in msg for k in (
+        "confirm your age", "age-restricted", "inappropriate for some users",
+        "confirm you're not a bot", "confirm you’re not a bot",
+    ))
+
+
+def download_audio(url: str, dest: Path, progress=None, should_cancel=None,
+                   cookies_browser: str = "") -> tuple[Path, str]:
+    """Download the best audio stream of `url` into `dest`. Returns (file path, title).
+    `cookies_browser` (a COOKIE_BROWSERS key) downloads using that browser's sign-in."""
     from yt_dlp import YoutubeDL
 
     dest.mkdir(parents=True, exist_ok=True)
@@ -39,6 +66,8 @@ def download_audio(url: str, dest: Path, progress=None, should_cancel=None) -> t
         "progress_hooks": [hook],
         "ffmpeg_location": ffmpeg_exe(),
     }
+    if cookies_browser:
+        opts["cookiesfrombrowser"] = (cookies_browser,)
     with YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)
         if info.get("_type") == "playlist":
@@ -56,10 +85,11 @@ class DownloadWorker(QObject):
     finished = Signal(str, str)  # file path, title
     failed = Signal(str)
 
-    def __init__(self, url: str, dest: Path):
+    def __init__(self, url: str, dest: Path, cookies_browser: str = ""):
         super().__init__()
         self.url = url
         self.dest = dest
+        self.cookies_browser = cookies_browser
         self._cancel = False
 
     def cancel(self) -> None:
@@ -68,7 +98,8 @@ class DownloadWorker(QObject):
     def run(self) -> None:
         try:
             path, title = download_audio(
-                self.url, self.dest, self.progress.emit, lambda: self._cancel
+                self.url, self.dest, self.progress.emit, lambda: self._cancel,
+                self.cookies_browser,
             )
         except _Cancelled:
             self.failed.emit("Cancelled")
@@ -79,8 +110,9 @@ class DownloadWorker(QObject):
             self.finished.emit(str(path), title)
 
 
-def start_download(url: str, dest: Path, parent: QObject) -> tuple[QThread, DownloadWorker]:
-    worker = DownloadWorker(url, dest)
+def start_download(url: str, dest: Path, parent: QObject,
+                   cookies_browser: str = "") -> tuple[QThread, DownloadWorker]:
+    worker = DownloadWorker(url, dest, cookies_browser)
     return run_worker(worker, parent), worker
 
 

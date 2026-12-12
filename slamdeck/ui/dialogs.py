@@ -544,6 +544,19 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.show_thumbnails)
         lay.addWidget(self._hint("Thumbnails are downloaded from YouTube with each search. "
                                  "You can also switch them on and off in the search window."))
+        from slamdeck.downloader import COOKIE_BROWSERS
+
+        sign_in = QFormLayout()
+        self.cookies_browser = QComboBox()
+        self.cookies_browser.addItem("Don't sign in", "")
+        for key, name in COOKIE_BROWSERS.items():
+            self.cookies_browser.addItem(name, key)
+        self.cookies_browser.setCurrentIndex(
+            max(self.cookies_browser.findData(settings.cookies_browser), 0))
+        sign_in.addRow("Use YouTube sign-in from", self.cookies_browser)
+        lay.addLayout(sign_in)
+        lay.addWidget(self._hint("Needed for age-restricted videos: sign in to YouTube in that "
+                                 "browser with an adult account. Firefox works best on Windows."))
         look = QFormLayout()
         self.theme = QComboBox()
         for key, label in THEMES.items():
@@ -788,5 +801,6 @@ class SettingsDialog(QDialog):
         s.virtual_mic_hear = self.vmic_hear.isChecked()
         s.update_mode = self.update_mode.currentData()
         s.show_thumbnails = self.show_thumbnails.isChecked()
+        s.cookies_browser = self.cookies_browser.currentData()
         s.update_ytdlp = self.update_ytdlp.isChecked()
         self.accept()

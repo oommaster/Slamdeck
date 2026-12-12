@@ -5,13 +5,13 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
     QMessageBox, QProgressBar, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
 )
 
 from slamdeck.config import Library
 from slamdeck.downloader import (
-    LONG_VIDEO_SECONDS, format_duration, format_views, looks_like_url, start_download,
+    COOKIE_BROWSERS, LONG_VIDEO_SECONDS, needs_sign_in, format_duration, format_views, looks_like_url, start_download,
     start_search, start_thumbnails,
 )
 
@@ -241,8 +241,13 @@ class YouTubeDialog(QDialog):
             )
             if answer != QMessageBox.Yes:
                 return
+        self._start_download(url, title)
+
+    def _start_download(self, url: str, title: str | None) -> None:
+        self._last = (url, title)
         self._set_busy(True, f"Downloading {title or url}…")
-        self._dl_thread, self._dl_worker = start_download(url, self.library.sounds_dir, self._owner)
+        self._dl_thread, self._dl_worker = start_download(
+            url, self.library.sounds_dir, self._owner, self.library.settings.cookies_browser)
         self._dl_worker.progress.connect(self._on_progress)
         self._dl_worker.finished.connect(self._on_done)
         self._dl_worker.failed.connect(self._on_failed)
@@ -273,6 +278,14 @@ class YouTubeDialog(QDialog):
 
     def _on_failed(self, msg: str) -> None:
         self._dl_thread = None
+        if needs_sign_in(msg):
+            self._set_busy(False, "Download failed: YouTube wants you signed in for this video.")
+            browser = ask_sign_in_browser(self, self.library.settings.cookies_browser, msg)
+            if browser:
+                self.library.settings.cookies_browser = browser
+                self.library.save()
+                self._start_download(*self._last)
+            return
         self._set_busy(False, f"Download failed: {msg}")
 
     def reject(self) -> None:
@@ -282,3 +295,45 @@ class YouTubeDialog(QDialog):
             self.status.setText("Cancelling…")
             return
         super().reject()
+
+
+def ask_sign_in_browser(parent, current: str, error: str) -> str | None:
+    """Ask which browser's YouTube sign-in to download with. None = cancelled."""
+    age = "bot" not in error.lower()
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Sign-in needed")
+    lay = QVBoxLayout(dlg)
+    if age:
+        why = ("This video is age-restricted. YouTube only lets signed-in adults "
+               "watch it, so Slamdeck can only download it while signed in.")
+    else:
+        why = "YouTube wants proof you aren't a bot, so Slamdeck needs to download while signed in."
+    text = (f"{why}\n\nSlamdeck can use your YouTube sign-in from a web browser on this PC. "
+            "Sign in to YouTube in that browser first"
+            + (" with an account that's 18 or older." if age else "."))
+    if current:
+        text += (f"\n\nDownloading with {COOKIE_BROWSERS.get(current, current)}'s sign-in "
+                 "didn't work. Check that you're signed in to YouTube there, or pick "
+                 "another browser.\n\n(Error: " + error.strip()[:300] + ")")
+    label = QLabel(text)
+    label.setWordWrap(True)
+    lay.addWidget(label)
+    hint = QLabel("Firefox works best. On Windows, Slamdeck often can't read the sign-in "
+                  "from Chrome, Edge and Brave; close the browser fully and try again.")
+    hint.setWordWrap(True)
+    hint.setStyleSheet("color: gray;")
+    lay.addWidget(hint)
+    form = QFormLayout()
+    box = QComboBox()
+    for key, name in COOKIE_BROWSERS.items():
+        box.addItem(name, key)
+    box.setCurrentIndex(max(box.findData(current or "firefox"), 0))
+    form.addRow("Use the sign-in from", box)
+    lay.addLayout(form)
+    buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+    buttons.addButton("Try again", QDialogButtonBox.AcceptRole)
+    buttons.accepted.connect(dlg.accept)
+    buttons.rejected.connect(dlg.reject)
+    lay.addWidget(buttons)
+    dlg.resize(460, dlg.sizeHint().height())
+    return box.currentData() if dlg.exec() else None

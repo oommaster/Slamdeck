@@ -103,6 +103,7 @@ class Settings:
     virtual_mic_source: str | None = "default"  # real mic mixed in: name, "default" or None
     virtual_mic_hear: bool = True  # also play the sounds on your headphones
     show_thumbnails: bool = False  # video thumbnails in YouTube search results
+    cookies_browser: str = ""  # browser whose YouTube sign-in yt-dlp uses ("" = none)
     fade_all_hotkey: str = ""
     fade_seconds: float = 1.0  # how long "Fade out all" takes
     next_page_hotkey: str = ""

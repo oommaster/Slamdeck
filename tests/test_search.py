@@ -34,3 +34,40 @@ def test_thumbnails_off_by_default():
 
     assert Settings().show_thumbnails is False
     assert Settings.from_dict({}).show_thumbnails is False
+
+
+def test_needs_sign_in():
+    from slamdeck.downloader import needs_sign_in
+
+    assert needs_sign_in("ERROR: [youtube] abc: Sign in to confirm your age. This video may be "
+                         "inappropriate for some users. Use --cookies-from-browser")
+    assert needs_sign_in("Sign in to confirm you’re not a bot")
+    assert not needs_sign_in("Video unavailable")
+
+
+def test_download_uses_browser_sign_in(tmp_path, monkeypatch):
+    import yt_dlp
+
+    from slamdeck.downloader import download_audio
+
+    seen = {}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            seen.update(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download):
+            return {"title": "T", "requested_downloads": [{"filepath": str(tmp_path / "t.m4a")}]}
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", FakeYDL)
+    download_audio("https://youtu.be/x", tmp_path, cookies_browser="firefox")
+    assert seen["cookiesfrombrowser"] == ("firefox",)
+    seen.clear()
+    download_audio("https://youtu.be/x", tmp_path)
+    assert "cookiesfrombrowser" not in seen
