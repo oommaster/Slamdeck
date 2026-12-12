@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import uuid
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -191,14 +192,45 @@ class Library:
     @classmethod
     def load(cls, root: Path | None = None) -> "Library":
         lib = cls(root=root or data_dir())
-        if lib.path.exists():
-            raw = json.loads(lib.path.read_text(encoding="utf-8"))
+        raw = lib._read_saved()
+        if raw is not None:
             lib.settings = Settings.from_dict(raw.get("settings", {}))
             lib.sounds = [Sound.from_dict(d) for d in raw.get("sounds", [])]
             lib.pages = [p for p in raw.get("pages", []) if isinstance(p, str)]
             lib.recent = [r for r in raw.get("recent", []) if isinstance(r, str)]
         lib.fix_pages()
         return lib
+
+    @property
+    def backup_path(self) -> Path:
+        return self.root / "library.json.bak"
+
+    def _read_saved(self) -> dict | None:
+        """The saved library, falling back to library.json.bak and then the newest
+        daily backup if the main file is empty or damaged (e.g. the PC lost power
+        mid-save). A damaged file is renamed aside, so nothing is lost for good."""
+        if not self.path.exists() and not self.backup_path.exists():
+            return None
+        daily = sorted((self.root / "backups").glob("library-*.json"), reverse=True)
+        for path in (self.path, self.backup_path, *daily):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(raw, dict):
+                break
+        else:
+            raw = None
+        if raw is None or path != self.path:
+            if self.path.exists():
+                bad = self.path.with_name(f"library.json.damaged-{int(time.time())}")
+                try:
+                    os.replace(self.path, bad)
+                except OSError:
+                    pass
+                print(f"Slamdeck: {self.path} was unreadable; moved it to {bad.name}",
+                      file=sys.stderr)
+        return raw
 
     def fix_pages(self) -> None:
         """At least one page, no duplicates, and every sound on an existing page."""
@@ -261,6 +293,17 @@ class Library:
             "recent": self.recent,
             "sounds": [asdict(s) for s in self.sounds],
         }
-        tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        os.replace(tmp, self.path)
+        text = json.dumps(data, indent=2)
+        for path in (self.path, self.backup_path):
+            _write_atomic(path, text)
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write via a temp file flushed to disk, so a crash or power cut leaves
+    either the old file or the new one, never an empty one."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)

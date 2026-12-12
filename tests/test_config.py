@@ -86,3 +86,30 @@ def test_close_to_tray_off_by_default_and_migrated():
     assert Settings.from_dict({"close_to_tray": True}).close_to_tray is False  # old default
     s = Settings.from_dict({"close_to_tray": True, "settings_rev": 1})  # a real choice
     assert s.close_to_tray is True and s.settings_rev == 1
+
+
+def test_load_survives_empty_library_file(tmp_path):
+    lib = Library.load(tmp_path)
+    lib.sounds.append(Sound(id="a", name="Airhorn", file="a.wav"))
+    lib.save()
+    lib.path.write_text("", encoding="utf-8")  # e.g. power cut mid-save
+    loaded = Library.load(tmp_path)
+    assert [s.name for s in loaded.sounds] == ["Airhorn"]
+    assert list(tmp_path.glob("library.json.damaged-*"))
+
+
+def test_load_starts_fresh_when_everything_is_damaged(tmp_path):
+    (tmp_path / "library.json").write_text("", encoding="utf-8")
+    loaded = Library.load(tmp_path)
+    assert loaded.sounds == []
+    assert not (tmp_path / "library.json").exists()
+
+
+def test_load_falls_back_to_daily_backup(tmp_path):
+    (tmp_path / "backups").mkdir()
+    (tmp_path / "backups" / "library-20260101-000000.json").write_text(
+        '{"sounds": [{"id": "a", "name": "Old", "file": "a.wav"}]}', encoding="utf-8")
+    (tmp_path / "backups" / "library-20261201-000000.json").write_text(
+        '{"sounds": [{"id": "b", "name": "New", "file": "b.wav"}]}', encoding="utf-8")
+    (tmp_path / "library.json").write_text("", encoding="utf-8")
+    assert [s.name for s in Library.load(tmp_path).sounds] == ["New"]
