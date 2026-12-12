@@ -66,3 +66,11 @@ def test_icon_needs_no_key(server):
     status, body = req(server, "/favicon.ico", key=None)
     assert status == 200 and body[:8] == b"\x89PNG\r\n\x1a\n"
     assert req(server, "/icon.png", key=None)[0] == 200
+
+
+def test_keepawake_video_needs_no_key(server):
+    status, body = req(server, "/keepawake.mp4", key=None)
+    assert status == 200 and body[4:8] == b"ftyp"
+    from slamdeck.remote import PAGE
+
+    assert "wakeLock" in PAGE and "/keepawake.mp4" in PAGE

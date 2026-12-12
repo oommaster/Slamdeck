@@ -123,6 +123,14 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._send(404, b"", "text/plain")
             return
+        if url.path == "/keepawake.mp4":  # public: a silent black clip that stops the phone sleeping
+            from slamdeck import ASSETS
+
+            try:
+                self._send(200, (ASSETS / "keepawake.mp4").read_bytes(), "video/mp4")
+            except OSError:
+                self._send(404, b"", "text/plain")
+            return
         if not self._authorized(query):
             self._send(403, b"Forbidden: open the link from Slamdeck's Options.", "text/plain")
             return
@@ -220,6 +228,30 @@ document.addEventListener("touchend", e => {
 }, {passive: false});
 document.addEventListener("gesturestart", e => e.preventDefault());
 document.addEventListener("dblclick", e => e.preventDefault());
+// Keep the phone's screen on while this page is open. The Wake Lock API only works over
+// HTTPS, so on plain http it falls back to a tiny silent video playing on a loop.
+let wakeLock = null, keepVideo = null;
+function keepAwake() {
+  if (document.visibilityState !== "visible") return;
+  if (navigator.wakeLock) {
+    if (!wakeLock) navigator.wakeLock.request("screen").then(l => {
+      wakeLock = l; l.addEventListener("release", () => { wakeLock = null; });
+    }).catch(() => {});
+    return;
+  }
+  if (!keepVideo) {
+    keepVideo = document.createElement("video");
+    keepVideo.src = "/keepawake.mp4"; keepVideo.muted = true; keepVideo.loop = true;
+    keepVideo.setAttribute("playsinline", ""); keepVideo.setAttribute("muted", "");
+    keepVideo.style.cssText = "position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0.01;pointer-events:none";
+    document.body.appendChild(keepVideo);
+  }
+  if (keepVideo.paused) keepVideo.play().catch(() => {});
+}
+document.addEventListener("click", keepAwake, true);
+document.addEventListener("touchend", keepAwake, true);
+document.addEventListener("visibilitychange", keepAwake);
+keepAwake();
 load(); setInterval(load, 15000);
 </script></body></html>
 """
