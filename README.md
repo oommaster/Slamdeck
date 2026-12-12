@@ -23,7 +23,7 @@ A soundboard for Linux and Windows.
 - **Normalise** (off by default): Options → Playback evens out loud and quiet sounds.
 - **Text to speech**: type something and turn it into a sound (Ctrl+T). Works offline: Windows uses its built-in voices; Linux needs `espeak-ng`.
 - **MIDI and Stream Deck**: turn on MIDI in Options → Remote & MIDI, then use **Learn** in a sound's Edit window and press a pad. Stream Deck can send a hotkey, MIDI, or a request to the phone-remote address.
-- **Phone remote** (off by default): turn it on in Options → Remote & MIDI and scan the QR code. Your phone (on the same Wi-Fi) gets buttons for every sound. The link contains a secret key, so keep it private.
+- **Phone remote** (off by default): turn it on in Options → Remote & MIDI and scan the QR code. Your phone (on the same Wi-Fi) gets buttons for every sound. The link contains a secret key, so keep it private. On Windows, your network must be set to Private (Settings → Network & Internet → your connection), or the firewall blocks the phone.
 - **Themes**: dark, light or system, and small, medium or large tiles (Options → General).
 - **Backups**: your sound list is backed up once a day, and deleted sounds go to a trash folder for 30 days. Use Board → Restore a backup to get them back.
 - **Options**:

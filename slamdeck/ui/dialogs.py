@@ -643,6 +643,10 @@ class SettingsDialog(QDialog):
                                "an “API request” or “website” action with "
                                "…/api/play/&lt;sound&gt;, /api/stop, /api/fade or /api/random "
                                "plus ?key=…; sound links are in each tile's right-click menu."))
+        if sys.platform == "win32":
+            form.addRow(self._hint("Phone can't connect? Set your Wi-Fi or Ethernet to "
+                                   "Private (Settings → Network & Internet → your "
+                                   "connection). Windows Firewall blocks it on Public."))
 
         def refresh_link() -> None:
             url = f"http://{local_ip()}:{self.remote_port.value()}/?key={self._token}"
