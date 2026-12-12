@@ -1,6 +1,5 @@
 ## What's new
-- Phone remote: the page keeps your phone's screen on while it's open (starts after your first tap).
-- Linux: fixed the AppImage's icon file.
+- Fixed a crash at startup when the library file was left empty (e.g. after a power cut). Slamdeck now recovers it from a backup automatically, and saves are safer.
 
 ## Download
 - **Windows:** `Slamdeck-…-setup.exe`. It isn't code-signed, so if Windows warns you, click "More info" → "Run anyway".

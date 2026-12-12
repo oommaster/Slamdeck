@@ -2,5 +2,5 @@
 
 from pathlib import Path
 
-__version__ = "0.2.8"
+__version__ = "0.2.9"
 ASSETS = Path(__file__).resolve().parent / "assets"  # app icon files
