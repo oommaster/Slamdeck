@@ -1,5 +1,5 @@
 ## What's new
-- Fixed a crash at startup when the library file was left empty (e.g. after a power cut). Slamdeck now recovers it from a backup automatically, and saves are safer.
+- Age-restricted YouTube videos can now be downloaded: Slamdeck offers to use your YouTube sign-in from a browser on your PC (Firefox works best on Windows). You can change it in Settings → YouTube.
 
 ## Download
 - **Windows:** `Slamdeck-…-setup.exe`. It isn't code-signed, so if Windows warns you, click "More info" → "Run anyway".
