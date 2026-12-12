@@ -249,6 +249,7 @@ class YouTubeDialog(QDialog):
         self._dl_thread, self._dl_worker = start_download(
             url, self.library.sounds_dir, self._owner, self.library.settings.cookies_browser)
         self._dl_worker.progress.connect(self._on_progress)
+        self._dl_worker.status.connect(self.status.setText)
         self._dl_worker.finished.connect(self._on_done)
         self._dl_worker.failed.connect(self._on_failed)
 

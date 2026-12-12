@@ -39,11 +39,35 @@ def needs_sign_in(msg: str) -> bool:
     ))
 
 
+def ytdlp_js_options(deno: str | None) -> dict:
+    """yt-dlp options for solving YouTube's JavaScript challenges with Deno. The solver
+    scripts come from the yt-dlp-ejs package, or GitHub if that one doesn't match."""
+    if not deno:
+        return {}
+    return {"js_runtimes": {"deno": {"path": deno}}, "remote_components": ["ejs:github"]}
+
+
 def download_audio(url: str, dest: Path, progress=None, should_cancel=None,
-                   cookies_browser: str = "") -> tuple[Path, str]:
+                   cookies_browser: str = "", status=None) -> tuple[Path, str]:
     """Download the best audio stream of `url` into `dest`. Returns (file path, title).
-    `cookies_browser` (a COOKIE_BROWSERS key) downloads using that browser's sign-in."""
+    `cookies_browser` (a COOKIE_BROWSERS key) downloads using that browser's sign-in;
+    that needs Deno, which is fetched first if it's missing. `status` gets messages."""
     from yt_dlp import YoutubeDL
+
+    from slamdeck import jsruntime
+
+    deno = jsruntime.find_deno()
+    if cookies_browser and not deno:
+        if status:
+            status("Getting the YouTube sign-in helper (Deno, about 40 MB, only once)…")
+        try:
+            deno = jsruntime.install_deno(progress, should_cancel)
+        except jsruntime.Cancelled:
+            raise _Cancelled() from None
+        except Exception as exc:
+            raise RuntimeError(f"Couldn't download Deno, which signed-in downloads need: {exc}")
+        if status:
+            status("Downloading…")
 
     dest.mkdir(parents=True, exist_ok=True)
 
@@ -68,6 +92,7 @@ def download_audio(url: str, dest: Path, progress=None, should_cancel=None,
     }
     if cookies_browser:
         opts["cookiesfrombrowser"] = (cookies_browser,)
+    opts.update(ytdlp_js_options(deno))
     with YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)
         if info.get("_type") == "playlist":
@@ -82,6 +107,7 @@ def download_audio(url: str, dest: Path, progress=None, should_cancel=None,
 
 class DownloadWorker(QObject):
     progress = Signal(float)  # 0..1, or -1 when the size is unknown
+    status = Signal(str)
     finished = Signal(str, str)  # file path, title
     failed = Signal(str)
 
@@ -99,7 +125,7 @@ class DownloadWorker(QObject):
         try:
             path, title = download_audio(
                 self.url, self.dest, self.progress.emit, lambda: self._cancel,
-                self.cookies_browser,
+                self.cookies_browser, self.status.emit,
             )
         except _Cancelled:
             self.failed.emit("Cancelled")

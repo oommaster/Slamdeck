@@ -219,7 +219,7 @@ def _base(repo: Path) -> str:
 def read_dependencies(pyproject: Path) -> list[str]:
     """The [project] dependencies list from pyproject.toml (no TOML library on Python 3.10)."""
     text = pyproject.read_text(encoding="utf-8")
-    m = re.search(r"^dependencies\s*=\s*\[(.*?)\]", text, re.S | re.M)
+    m = re.search(r"^dependencies\s*=\s*\[(.*?)^\]", text, re.S | re.M)  # entries may hold [extras]
     return re.findall(r"[\"']([^\"']+)[\"']", m.group(1)) if m else []
 
 
@@ -258,7 +258,7 @@ def update_ytdlp() -> tuple[str, str]:
         return m.group(1) if m else "?"
 
     old = version()
-    _run([sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp"], timeout=300)
+    _run([sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "yt-dlp[default]"], timeout=300)
     return old, version()
 
 

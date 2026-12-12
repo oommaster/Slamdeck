@@ -76,6 +76,7 @@ def test_read_dependencies():
     deps = updater.read_dependencies(Path(__file__).resolve().parent.parent / "pyproject.toml")
     assert any(d.startswith("PySide6") for d in deps)
     assert any(d.startswith("yt-dlp") for d in deps)
+    assert "segno>=1.5" in deps  # not cut short by the [extras] brackets
     assert not any(d.startswith("pytest") for d in deps)  # dev extras are separate
 
 
