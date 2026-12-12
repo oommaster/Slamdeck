@@ -1,5 +1,5 @@
 ## What's new
-- Age-restricted YouTube videos can now be downloaded: Slamdeck offers to use your YouTube sign-in from a browser on your PC (Firefox works best on Windows). You can change it in Settings → YouTube.
+- Fixed "Requested format is not available" when downloading while signed in to YouTube. The first signed-in download fetches a small helper (Deno, about 40 MB, only once).
 
 ## Download
 - **Windows:** `Slamdeck-…-setup.exe`. It isn't code-signed, so if Windows warns you, click "More info" → "Run anyway".
