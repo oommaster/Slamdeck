@@ -213,3 +213,15 @@ def test_hear_volume_without_headphones_does_nothing(monkeypatch):
     mic.setup(None, hear_sounds=False)
     mic.set_hear_volume(0.5)
     assert not any(c[0] == "set-sink-input-volume" for c in fake.calls)
+
+
+def test_setup_again_with_same_settings_keeps_the_devices(monkeypatch):
+    fake = FakePactl()
+    monkeypatch.setattr(vm, "_pactl", fake)
+    mic = vm.VirtualMic()
+    mic.setup("default", hear_sounds=True)
+    built = len(fake.calls)
+    mic.setup("default", hear_sounds=True)  # Options → OK with nothing changed
+    assert len(fake.calls) == built
+    mic.setup("default", hear_sounds=False)  # changed: rebuilt
+    assert any(c[0] == "unload-module" for c in fake.calls[built:])

@@ -322,7 +322,7 @@ class MainWindow(QMainWindow):
         if virtualmic.available():
             if s.virtual_mic:
                 try:
-                    self.vmic.setup(s.virtual_mic_source, s.virtual_mic_hear)
+                    self.vmic.setup(s.virtual_mic_source, s.virtual_mic_hear, s.monitor_volume)
                     use_vmic = True
                 except virtualmic.VirtualMicError as exc:
                     messages.append(f"Virtual mic failed: {exc}")

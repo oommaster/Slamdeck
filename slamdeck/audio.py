@@ -333,6 +333,8 @@ BUFFER_SIZES = {
 class AudioEngine:
     def __init__(self) -> None:
         self._outputs: list[tuple[Mixer, object]] = []
+        self._monitors: list[Mixer] = []  # mixers playing on your headphones
+        self._config_key = None  # what the open streams were opened with
         self._mic_stream = None
         self.errors: list[str] = []
         self.underruns = 0  # times the sound card ran out of audio (heard as crackles)
@@ -346,6 +348,12 @@ class AudioEngine:
         device plays just the sounds and you don't hear yourself).
         monitor: extra volume for the devices after the first (your headphones).
         """
+        key = (tuple(devices), max_voices, buffer, mic_device, _windows_api)
+        if key == self._config_key and self._outputs:
+            # Same devices: just change the volumes. Reopening the streams makes a blip.
+            self.set_master(master)
+            self.set_monitor(monitor)
+            return
         self.close()
         self.errors = []
         self.underruns = 0
@@ -356,13 +364,14 @@ class AudioEngine:
             self.errors.append(f"Audio unavailable: {exc}")
             return
         seen = set()
-        for dev in devices:
+        for i, dev in enumerate(devices):
             if dev in seen:
                 continue
             seen.add(dev)
+            is_monitor = i > 0  # by its place in `devices`, not by which ones opened
             mixer = Mixer(max_voices)
             mixer.master = master
-            mixer.level = monitor if self._outputs else 1.0  # every output after the first
+            mixer.level = monitor if is_monitor else 1.0
 
             def callback(outdata, frames, _time, status, mixer=mixer):
                 if status.output_underflow:
@@ -379,8 +388,12 @@ class AudioEngine:
                 self.errors.append(f"Could not open '{dev or 'default'}': {exc}")
                 continue
             self._outputs.append((mixer, stream))
-        if mic_device and self._outputs:
+            if is_monitor:
+                self._monitors.append(mixer)
+        if mic_device and self._outputs and not self._monitors_only():
             self._open_mic(sd, mic_device, blocksize, latency)
+        # Retry next time if anything failed to open.
+        self._config_key = None if self.errors else key
 
     def _open_mic(self, sd, name: str, blocksize: int, latency: float) -> None:
         buf = MicBuffer(target=blocksize * 2)
@@ -423,6 +436,12 @@ class AudioEngine:
             except Exception:
                 pass
         self._outputs = []
+        self._monitors = []
+        self._config_key = None
+
+    def _monitors_only(self) -> bool:
+        """True if the main output failed to open and only headphones are left."""
+        return bool(self._outputs) and self._outputs[0][0] in self._monitors
 
     @property
     def mixers(self) -> list[Mixer]:
@@ -434,7 +453,7 @@ class AudioEngine:
 
     def set_monitor(self, value: float) -> None:
         """Volume of the extra outputs (headphones), on top of master."""
-        for m in self.mixers[1:]:
+        for m in self._monitors:
             m.level = value
 
     def play(self, key: str, data: np.ndarray, gain: float, mode: str,

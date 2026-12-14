@@ -166,6 +166,59 @@ def test_engine_set_monitor_skips_first_output():
     from slamdeck.audio import AudioEngine
 
     e = AudioEngine()
-    e._outputs = [(Mixer(), None), (Mixer(), None)]
+    main, phones = Mixer(), Mixer()
+    e._outputs = [(main, None), (phones, None)]
+    e._monitors = [phones]
     e.set_monitor(0.3)
     assert [m.level for m in e.mixers] == [1.0, 0.3]
+
+
+class _Stream:
+    opened = 0
+
+    def __init__(self, device=None, **_kw):
+        if device == "fail":
+            raise OSError("busy")
+        _Stream.opened += 1
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def _fake_engine(monkeypatch):
+    import sys
+    import types
+
+    from slamdeck import audio
+
+    sd = types.SimpleNamespace(OutputStream=_Stream)
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    monkeypatch.setattr(audio, "resolve_device", lambda _sd, name, *_a: name)
+    monkeypatch.setattr(audio, "_extra", lambda *_a: None)
+    monkeypatch.setattr(audio, "_apis_to_try", lambda _sd: [None])
+    return audio.AudioEngine()
+
+
+def test_headphones_keep_their_volume_when_main_output_fails(monkeypatch):
+    e = _fake_engine(monkeypatch)
+    e.configure(["fail", "phones"], 8, 1.0, monitor=0.01)
+    assert [m.level for m in e.mixers] == [0.01]  # not full volume
+    e.set_monitor(0.5)
+    assert e.mixers[0].level == 0.5
+
+
+def test_same_devices_are_not_reopened(monkeypatch):
+    e = _fake_engine(monkeypatch)
+    _Stream.opened = 0
+    e.configure(["cable", "phones"], 8, 1.0, monitor=0.2)
+    e.configure(["cable", "phones"], 8, 0.7, monitor=0.4)  # just volumes changed
+    assert _Stream.opened == 2
+    assert [(m.master, m.level) for m in e.mixers] == [(0.7, 1.0), (0.7, 0.4)]
+    e.configure(["cable", "other"], 8, 0.7, monitor=0.4)
+    assert _Stream.opened == 4

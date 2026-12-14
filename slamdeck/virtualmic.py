@@ -184,6 +184,7 @@ class VirtualMic:
     def __init__(self) -> None:
         self.modules: list[int] = []
         self.hear_module: int | None = None  # the loopback to your headphones
+        self._built_with = None  # setup()'s arguments, to skip rebuilding the same thing
 
     @property
     def active(self) -> bool:
@@ -192,8 +193,15 @@ class VirtualMic:
     def _load(self, *args: str) -> None:
         self.modules.append(int(_pactl("load-module", *args).strip()))
 
-    def setup(self, mic: str | None, hear_sounds: bool) -> None:
-        """Build the devices. mic: source name, "default", or None for no mic."""
+    def setup(self, mic: str | None, hear_sounds: bool, hear_volume: float | None = None) -> None:
+        """Build the devices. mic: source name, "default", or None for no mic.
+
+        Does nothing if they're already built the same way: rebuilding cuts the sound
+        and the new headphone loopback starts at 100%, which is heard as a loud blip.
+        """
+        wanted = (mic, hear_sounds)
+        if self.active and self._built_with == wanted:
+            return
         self.teardown()
         # Resolve defaults before adding devices, in case the system switches to them.
         if mic == "default":
@@ -224,9 +232,15 @@ class VirtualMic:
                 self._load("module-loopback", f"source={FX_SINK}.monitor", f"sink={headphones}",
                            "latency_msec=30")
                 self.hear_module = self.modules[-1]
+                if hear_volume is not None:
+                    try:  # right away, before it plays much at 100%
+                        self.set_hear_volume(hear_volume)
+                    except VirtualMicError:
+                        pass  # the caller sets it again
         except VirtualMicError:
             self.teardown()
             raise
+        self._built_with = wanted
 
     def set_hear_volume(self, gain: float) -> None:
         """Volume of the sounds on your headphones (1.0 = 100%)."""
@@ -265,3 +279,4 @@ class VirtualMic:
                 pass
         self.modules = []
         self.hear_module = None
+        self._built_with = None
