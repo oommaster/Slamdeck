@@ -1,6 +1,5 @@
 ## What's new
-- Fixed the headphone volume being ignored (full volume even at 1%) when the main output device didn't open, mostly on Windows.
-- Fixed the loud blip when pressing OK in Options.
+- New per-sound option "Repeat fast while the hotkey is held" (in the sound's Edit window): hold the hotkey and the sound restarts about 15 times a second until you let go.
 
 ## Download
 - **Windows:** `Slamdeck-…-setup.exe`. It isn't code-signed, so if Windows warns you, click "More info" → "Run anyway".
