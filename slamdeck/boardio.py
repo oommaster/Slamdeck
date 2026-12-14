@@ -81,6 +81,7 @@ def _sanitize(d: dict) -> Sound | None:
     s.fade_in = _num(s.fade_in, 0.0, 0.0, 60.0)
     s.fade_out = _num(s.fade_out, 0.0, 0.0, 60.0)
     s.loop = bool(s.loop)
+    s.rapid = bool(s.rapid)
     s.hotkey = s.hotkey if isinstance(s.hotkey, str) else ""
     s.color = s.color if isinstance(s.color, str) and len(s.color) <= 9 else ""
     s.emoji = str(s.emoji)[:8] if s.emoji else ""

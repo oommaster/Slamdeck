@@ -33,6 +33,11 @@ from slamdeck.ui.record import RecordDialog
 from slamdeck.ui.widgets import VolumeControl
 from slamdeck.ui.youtube import YouTubeDialog
 
+RAPID_INTERVAL_MS = 65  # "Repeat fast": time between replays while the hotkey is held
+# Linux/X11 sends a key held down as release+press pairs: wait this long after a release
+# before deciding the key really was let go.
+RAPID_RELEASE_MS = 90
+
 AUDIO_FILTER = ("Audio/video (*.mp3 *.wav *.ogg *.opus *.flac *.m4a *.aac *.webm *.mp4 *.mkv);;"
                 "All files (*)")
 BOARD_FILTER = f"Slamdeck board (*{BOARD_EXT})"
@@ -164,6 +169,8 @@ class MainWindow(QMainWindow):
         self.addAction(find)
 
         hotkeys.triggered.connect(self._on_hotkey)
+        hotkeys.released.connect(self._on_hotkey_released)
+        self._rapid: dict[str, tuple[QTimer, QTimer]] = {}  # sound id -> (repeat, release)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -299,7 +306,46 @@ class MainWindow(QMainWindow):
         elif binding_id == "__queue__":
             self.toggle_queue()
         else:
-            self.trigger(binding_id)
+            sound = self.library.get(binding_id)
+            if sound is not None and sound.rapid and not sound.loop:
+                self._start_rapid(binding_id)
+            else:
+                self.trigger(binding_id)
+
+    # ---- "Repeat fast": replay while the hotkey is held ------------------------------
+    def _start_rapid(self, sound_id: str) -> None:
+        if sound_id in self._rapid:  # still held (a release+press from key repeat)
+            self._rapid[sound_id][1].stop()
+            return
+        if not self.trigger(sound_id):
+            return
+        repeat, release = QTimer(self), QTimer(self)
+        repeat.setInterval(RAPID_INTERVAL_MS)
+        repeat.timeout.connect(lambda: self._rapid_tick(sound_id))
+        release.setSingleShot(True)
+        release.setInterval(RAPID_RELEASE_MS)
+        release.timeout.connect(lambda: self._stop_rapid(sound_id))
+        self._rapid[sound_id] = (repeat, release)
+        repeat.start()
+
+    def _rapid_tick(self, sound_id: str) -> None:
+        sound = self.library.get(sound_id)
+        clip = self._clips.get(sound_id)
+        if sound is None or clip is None:
+            self._stop_rapid(sound_id)
+            return
+        self.engine.play(sound_id, clip, sound.volume, "restart")
+
+    def _on_hotkey_released(self, binding_id: str) -> None:
+        if binding_id in self._rapid:
+            self._rapid[binding_id][1].start()
+
+    def _stop_rapid(self, sound_id: str) -> None:
+        timers = self._rapid.pop(sound_id, None)
+        if timers:
+            for t in timers:
+                t.stop()
+                t.deleteLater()
 
     def _tick(self) -> None:
         playing = self.engine.playing_keys()

@@ -94,6 +94,22 @@ def test_main_window_features(tmp_path, monkeypatch):
     # random
     win.play_random(); assert engine.playing_keys(); win.stop_all()
 
+    # "Repeat fast": held hotkey keeps restarting the sound until let go
+    lib.sounds[2].rapid = True
+    win._on_hotkey(ids[2])
+    assert ids[2] in win._rapid
+    engine.advance(0.1)  # partway in
+    win._rapid_tick(ids[2])
+    assert engine.mixers[0].position(ids[2]) == 0.0, "restarted"
+    win._on_hotkey_released(ids[2])
+    win._on_hotkey(ids[2])  # X11 key repeat: release+press while still held
+    assert not win._rapid[ids[2]][1].isActive()
+    win._on_hotkey_released(ids[2])
+    win._rapid[ids[2]][1].timeout.emit()  # the release wait runs out
+    assert ids[2] not in win._rapid
+    lib.sounds[2].rapid = False
+    win.stop_all()
+
     # favourites/recent views
     win._set_favorite(ids[2], True)
     btns = win.view_buttons.buttons()

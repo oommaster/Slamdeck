@@ -76,6 +76,10 @@ class SoundDialog(QDialog):
         self.hotkey = HotkeyEdit(hotkeys, sound.hotkey)
         self.loop = QCheckBox("Loop until stopped (trigger it again to stop)")
         self.loop.setChecked(sound.loop)
+        self.rapid = QCheckBox("Repeat fast while the hotkey is held")
+        self.rapid.setChecked(sound.rapid)
+        self.rapid.setToolTip("Holding the hotkey restarts the sound over and over, "
+                              "about 15 times a second, until you let go.")
         self.fade_in = self._seconds_spin(sound.fade_in)
         self.fade_out = self._seconds_spin(sound.fade_out)
         fades = QHBoxLayout()
@@ -127,6 +131,7 @@ class SoundDialog(QDialog):
         form.addRow("Cooldown", self.cooldown)
         form.addRow("MIDI trigger", midi_row)
         form.addRow("", self.loop)
+        form.addRow("", self.rapid)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save)
@@ -298,6 +303,7 @@ class SoundDialog(QDialog):
         s.volume = self.volume.gain()
         s.hotkey = combo
         s.loop = self.loop.isChecked()
+        s.rapid = self.rapid.isChecked()
         s.fade_in = round(self.fade_in.value(), 2)
         s.fade_out = round(self.fade_out.value(), 2)
         s.effects = self.effect_values()

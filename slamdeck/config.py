@@ -69,6 +69,7 @@ class Sound:
     color: str = ""  # tile colour, "#rrggbb" or "" for the default
     emoji: str = ""  # shown before the name on the tile
     loop: bool = False  # repeat until stopped; triggering it again stops it
+    rapid: bool = False  # replay quickly while its hotkey is held down
     fade_in: float = 0.0  # seconds
     fade_out: float = 0.0  # seconds
     effects: dict = field(default_factory=dict)  # see effects.py

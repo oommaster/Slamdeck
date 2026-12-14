@@ -131,6 +131,7 @@ class HotkeyManager(QObject):
     """
 
     triggered = Signal(str)
+    released = Signal(str)  # a key of a triggered combo was let go
     captured = Signal(str)  # a combo recorded by begin_capture()
     capture_progress = Signal(str)  # keys held so far while recording
 
@@ -138,6 +139,7 @@ class HotkeyManager(QObject):
         super().__init__(parent)
         self._bindings: dict[frozenset[str], str] = {}
         self._pressed: set[str] = set()
+        self._held: dict[str, frozenset[str]] = {}  # binding id -> combo, while held
         self._capturing = False
         self._capture_max: set[str] = set()
         self._injected: set[str] = set()  # keys Slamdeck itself is holding (push-to-talk)
@@ -209,6 +211,8 @@ class HotkeyManager(QObject):
                 progress = normalize_combo(self._capture_max)
             elif not repeat:
                 fire = self._bindings.get(frozenset(self._pressed))
+                if fire is not None:
+                    self._held[fire] = frozenset(self._pressed)
         if self._capturing:
             self.capture_progress.emit(progress)
         elif fire is not None:
@@ -216,6 +220,7 @@ class HotkeyManager(QObject):
 
     def release_token(self, tok: str) -> None:
         done = None
+        let_go: list[str] = []
         with self._lock:
             if tok in self._injected:
                 return
@@ -228,10 +233,15 @@ class HotkeyManager(QObject):
                 # Released under another name (e.g. "!" pressed, "1" released after Shift
                 # went up): drop the non-modifier keys so nothing stays stuck down.
                 self._pressed &= set(MODIFIERS)
+            let_go = [bid for bid, combo in self._held.items() if not combo <= self._pressed]
+            for bid in let_go:
+                del self._held[bid]
             # A recording ends on the first release, unless only modifiers were held.
             if self._capturing and self._capture_max and not self._capture_max <= set(MODIFIERS):
                 done = normalize_combo(self._capture_max)
                 self._capturing = False
+        for bid in let_go:
+            self.released.emit(bid)
         if done is not None:
             self.captured.emit(done)
 

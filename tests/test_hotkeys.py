@@ -197,3 +197,17 @@ def test_injected_keys_do_not_trigger_hotkeys(mgr):
     mgr.release_token("b")
     mgr.press_token("v")  # a real press later works again
     assert mgr.fired == ["s2", "s1"]
+
+
+def test_released_fires_when_a_combo_key_is_let_go(mgr):
+    let_go = []
+    mgr.released.connect(let_go.append)
+    mgr.set_bindings({"s1": "ctrl+a"})
+    mgr.press_token("ctrl")
+    mgr.press_token("a")
+    mgr.press_token("a")  # held: auto-repeat
+    assert let_go == []
+    mgr.release_token("ctrl")  # either key ends the hold
+    assert let_go == ["s1"]
+    mgr.release_token("a")
+    assert let_go == ["s1"]  # only once
