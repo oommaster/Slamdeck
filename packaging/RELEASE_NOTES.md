@@ -1,5 +1,6 @@
 ## What's new
-- Fixed "Requested format is not available" when downloading while signed in to YouTube. The first signed-in download fetches a small helper (Deno, about 40 MB, only once).
+- Fixed the headphone volume being ignored (full volume even at 1%) when the main output device didn't open, mostly on Windows.
+- Fixed the loud blip when pressing OK in Options.
 
 ## Download
 - **Windows:** `Slamdeck-…-setup.exe`. It isn't code-signed, so if Windows warns you, click "More info" → "Run anyway".
