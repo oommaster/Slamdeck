@@ -1,5 +1,5 @@
 ## What's new
-- New per-sound option "Repeat fast while the hotkey is held" (in the sound's Edit window): hold the hotkey and the sound restarts about 15 times a second until you let go.
+- Headphone volume ("Also play on") now really goes quiet: 1% is 1% of what everyone hears, even for sounds boosted to 5000% (before, those stayed loud on Windows).
 
 ## Download
 - **Windows:** `Slamdeck-…-setup.exe`. It isn't code-signed, so if Windows warns you, click "More info" → "Run anyway".
