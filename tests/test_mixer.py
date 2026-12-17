@@ -162,6 +162,13 @@ def test_level_scales_on_top_of_master():
     assert np.allclose(m.render(10), 0.1)
 
 
+def test_headphone_level_applies_after_clipping():
+    m = Mixer()
+    m.level = 0.01
+    m.play("a", clip(value=0.5), gain=50.0, mode="overlap")  # a sound at 5000%
+    assert np.allclose(m.render(10), 0.01)  # 1% of full scale, not 25% (0.5*50*0.01)
+
+
 def test_engine_set_monitor_skips_first_output():
     from slamdeck.audio import AudioEngine
 

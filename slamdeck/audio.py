@@ -169,11 +169,15 @@ class Mixer:
                 if not v.finished:
                     alive.append(v)
             self._voices = alive
-            master = self.master * self.level
+            master, level = self.master, self.level
         out *= master
         if self.mic is not None:
             out += self.mic.read(frames)
         np.clip(out, -1.0, 1.0, out=out)
+        # Headphone volume last, after clipping: a sound boosted to 5000% is clipped to
+        # full scale like everyone else hears it, and 1% then really is 1% of that.
+        if level != 1.0:
+            out *= level
         return out
 
 
